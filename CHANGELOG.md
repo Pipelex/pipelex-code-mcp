@@ -2,6 +2,18 @@
 
 This is the changelog of the workshop, `@pipelex/code-mcp` on npm (`@pipelex/mcp` up to 0.30.0): the MCP server the Pipelex Code plugin runs.
 
+## [0.32.0] - 2026-12-18
+
+### Added
+
+- **`mthds_validate` answers with the method's readings**: a valid verdict, whatever the selector, and an invalid one of `method_dir` or `files` now carry `readings`, the `mthds` package's `MethodReadings` (each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread, every reading stated by a hint or derived by a named rule), computed from the very `.mthds` texts the verdict judged, from the entry pipe it names, with nothing read back from the catalog. A verdict naming no entry pipe, its `default_pipe_ref` absent as the runner sends it, reads from none, with the package's `missing-main-pipe` warning, never from a `main_pipe` the bundles declare. A valid verdict that echoes no text carries no readings, the tree sent never read in its place. A tree's `METHODS.toml` is resolved by the package as a runner resolves it, through its `[exports]`. The package bounds its own walk, so a method whose reused pipes multiply its sites answers quickly with a `readings-truncated` diagnostic, and a TOML error in a bundle is reported by line and column, never with the source line. Past 256 KiB of `.mthds` text the readings are not computed, which a one-line `## Readings` section of the summary says. Past 32 KiB the answer carries a compact form without `sites` and `values`, past it again a smaller one also without `thread` and each pipe's `sites`, each flagged by a `readings-compacted` diagnostic, and past that none, which the summary says; the verdict is never affected. The tool description tells the model to correct only a wrong reading, by writing the hint that states the right word, and the output schema of `mthds_validate`, so the pinned contract, gains the field.
+
+### Changed
+
+- **An absent `default_pipe_ref` means no entry pipe (Breaking)**: `mthds_validate` no longer falls back to the bundle blueprint's `main_pipe` when a valid report leaves the field out, which is how the runner reports that it determined none, so a method whose manifest names no `main_pipe` beside a bundle declaring one, or whose bundles each declare one, gets no `main_pipe` signature and no `_meta.main_pipe_ref` instead of naming a pipe a selector-less run would refuse.
+- **`mthds` 0.47.0**: the workshop now depends on `mthds` `^0.47.0`, for `mthds/readings`, its bounded walk and its reading of the bundles' `main_pipe` as a runner reads it, ahead of the `^0.39.0` line `@pipelex/sdk` 0.79 depends on, so an install carries both until the SDK moves.
+- **The README and the host guide install the Pipelex Code plugin, whose server key is `pipelex-code`**: the get-started installs `pipelex-code@pipelex-plugins` on Claude Code and Codex, links `pipelex-code-vibe/` as `pipelex-code` on Mistral Vibe, registers the tools there with `vibe mcp add pipelex-code … @pipelex/code-mcp@latest`, names the Vibe skills `/pipelex-code:<skill>` and logs in with `npx -y @pipelex/code-mcp@latest login`, and the host table below it calls the coding plugin the Pipelex Code plugin. The host registration guide's snippets for Claude Code, Codex, Cursor, Claude Desktop and Mistral Vibe register the workshop under `pipelex-code`, the key the plugin uses, because `pipelex` is the hosted Pipelex MCP's key; a `pipelex` Vibe entry an earlier install or an earlier version of the guide wrote is removed with `vibe mcp remove pipelex`.
+
 ## [0.31.0] - 2026-12-12
 
 ### Changed

@@ -1,6 +1,6 @@
 {
   "name": "@pipelex/code-mcp",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "description": "The MCP server inside the Pipelex Code plugin: validate, prepare and run AI methods on Pipelex from a coding agent.",
   "keywords": [
     "mcp",
@@ -57,7 +57,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@pipelex/sdk": "^0.79.0",
-    "mthds": "^0.39.0",
+    "mthds": "^0.47.0",
     "zod": "^4.6.6"
   },
   "devDependencies": {

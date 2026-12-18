@@ -17,8 +17,12 @@ import type {
   ValidateOptions,
 } from "@pipelex/sdk";
 
+import { READINGS_MAX_SITES, defaultReadings } from "mthds/readings";
+
 import { localMethodFileResolver } from "../files.js";
 import { GRAPH_PAGE_FILENAME, GRAPH_PAGE_MARK } from "./graph-page.js";
+import { fakeMethodResolver } from "./method-tree-fixtures.js";
+import { READINGS_CAP, READINGS_COMPACTED_CODE, READINGS_SOURCE_CAP } from "./readings.js";
 import { DEFAULT_API_URL, problemOf, SECRET_REASON } from "./shared.js";
 import type { FileResolver } from "./shared.js";
 import { imageFieldPaths, toolResult, validateMthds, validationResult } from "./validate.js";
@@ -124,10 +128,12 @@ function outputFormOf(field: unknown): OutputForm {
 
 const validReport: PipelexValidationReport = {
   is_valid: true,
-  // Namespaced, matching the `demo.main` key the contracts and the descriptor
-  // are stored under — a real report keys both artifacts by the ref the
-  // blueprint produces, and the signature's contract lookup depends on it.
   bundle_blueprint: { domain: "demo", main_pipe: "main" },
+  // Namespaced, matching the `demo.main` key the contracts and the descriptor
+  // are stored under — a real report keys both artifacts by the entry pipe it
+  // states, and the signature's contract lookup depends on it. The runner
+  // leaves the field out when it settles no entry pipe.
+  default_pipe_ref: "demo.main",
   pipe_io_contracts: demoContracts,
   input_form: demoInputForm,
   graph_spec: { nodes: [{ id: "demo.main" }] },
@@ -179,38 +185,23 @@ describe("validationResult", () => {
     expect(result.structuredContent).not.toHaveProperty("rendered_markdown");
   });
 
-  it("settles no entry pipe when the blueprint states a bare main pipe and no domain", () => {
-    const report: PipelexValidationReport = {
-      ...validReport,
-      bundle_blueprint: { main_pipe: "main" },
-    };
+  it("settles no entry pipe when the report leaves default_pipe_ref out, whatever the blueprint declares", () => {
+    // The runner's wire shape for "no entry pipe": the member dropped, not null.
+    const { default_pipe_ref: _dropped, ...report } = validReport;
+    expect(report.bundle_blueprint).toEqual({ domain: "demo", main_pipe: "main" });
     const result = validationResult(report);
 
-    // A bare code cannot key either artifact — both are keyed by the qualified
-    // ref — so there is nothing to qualify it with and nothing to find.
     expect(result.mainPipeRef).toBeUndefined();
-    // A missing entry omits the signature rather than guessing at a key.
+    // No entry omits the signature rather than typing a pipe a run would refuse.
     expect(result.structuredContent.main_pipe).toBeUndefined();
     expect(result.summary).toBe("# Valid");
-  });
-
-  it("leaves an already-qualified blueprint main_pipe alone instead of prefixing the domain", () => {
-    // A cross-domain `main_pipe` used to be prefixed unconditionally into
-    // `demo.other.shout`, which keys neither artifact, so the signature went
-    // missing on every runner old enough to serve no `default_pipe_ref`.
-    const report: PipelexValidationReport = {
-      ...validReport,
-      bundle_blueprint: { domain: "demo", main_pipe: "other.shout" },
-    };
-
-    expect(validationResult(report).mainPipeRef).toBe("other.shout");
   });
 
   it("carries no signature when the report carries no contracts", () => {
     const report: PipelexValidationReport = { ...validReport, pipe_io_contracts: {} };
     const result = validationResult(report);
 
-    // The ref is still derived (it is the blueprint's, not the contracts'), but
+    // The ref is still settled (it is the verdict's, not the contracts'), but
     // an empty contract map leaves the signature nothing to project.
     expect(result.mainPipeRef).toBe("demo.main");
     expect(result.structuredContent.main_pipe).toBeUndefined();
@@ -491,11 +482,11 @@ describe("main pipe signature", () => {
     expect(result.summary).toContain("`demo.main() -> analysis.Report?`");
   });
 
-  it("omits the signature when the blueprint declares no main pipe", () => {
+  it("types the signature from the verdict's entry pipe, whatever the blueprint declares", () => {
     const result = validationResult({ ...orderedReport, bundle_blueprint: { domain: "demo" } });
 
-    expect(result.structuredContent.main_pipe).toBeUndefined();
-    expect(result.summary).not.toContain("## Main pipe");
+    expect(result.structuredContent.main_pipe?.pipe_ref).toBe("demo.main");
+    expect(result.summary).toContain("## Main pipe");
   });
 
   it("omits the whole signature rather than emitting a partial one", () => {
@@ -1011,14 +1002,20 @@ describe("effective entry pipe", () => {
     expect(result.structuredContent.is_valid).toBe(true);
   });
 
-  it("falls back to the blueprint when the field is absent — the older runner", () => {
-    // No `default_pipe_ref` own property at all: the runner predates the
-    // field, and the blueprint derivation is the only signal there is.
-    expect(divergingReport).not.toHaveProperty("default_pipe_ref");
-    const result = validationResult(divergingReport);
+  it("omits the signature when the field is absent, the runner's own wire shape for no default", () => {
+    // The runner drops an unset `default_pipe_ref` from the body rather than
+    // sending null: a manifest naming no main_pipe beside a bundle declaring
+    // one, or two bundles each declaring one. The blueprint still says
+    // `demo.main`, and a selector-less run would refuse it.
+    const { default_pipe_ref: _dropped, ...report } = divergingReport;
+    expect(report).not.toHaveProperty("default_pipe_ref");
+    expect(report.bundle_blueprint).toEqual({ domain: "demo", main_pipe: "main" });
+    const result = validationResult(report);
 
-    expect(result.mainPipeRef).toBe("demo.main");
-    expect(result.structuredContent.main_pipe?.inputs).toEqual(ORDERED_INPUTS);
+    expect(result.mainPipeRef).toBeUndefined();
+    expect(result.structuredContent.main_pipe).toBeUndefined();
+    expect(result.summary).not.toContain("## Main pipe");
+    expect(toolResult(result)._meta.main_pipe_ref).toBeUndefined();
   });
 
   it("treats a drifting field value as no default rather than as absence", () => {
@@ -2195,6 +2192,362 @@ describe("validateMthds by selector (server pass-through)", () => {
     });
   });
 });
+
+describe("the method's readings", () => {
+  const BUNDLE = `domain = "probe"
+main_pipe = "echo"
+
+[pipe.echo]
+type = "PipeLLM"
+description = "Echo a topic"
+inputs = { topic = "Text" }
+output = "Text"
+prompt = "Say: $topic"
+`;
+  const expected = defaultReadings({ bundles: [{ name: "probe.mthds", content: BUNDLE }] });
+
+  it("carries the mthds package's readings of the files sent, unchanged, on a valid verdict", async () => {
+    const result = await validateMthds(
+      { files: [{ content: BUNDLE, uri: "probe.mthds" }] },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: onTree(() => ({
+          ...validReport,
+          mthds_contents: [BUNDLE],
+          default_pipe_ref: "probe.echo",
+        })),
+      },
+    );
+    const echoed = defaultReadings({
+      bundles: [{ name: "probe.mthds", content: BUNDLE }],
+      mainPipe: "probe.echo",
+    });
+
+    expect(result.structuredContent.readings).toEqual(echoed);
+    expect(result.structuredContent.readings?.inputs[0]?.role).toEqual({
+      value: "subject",
+      source: { from: "derived", rule: "role.first-input" },
+    });
+    // The model reads them from the structured content; the prose stays the API's.
+    expect(toolResult(result).structuredContent.readings).toEqual(echoed);
+    expect(result.summary).not.toContain("readings");
+  });
+
+  it("carries none on a valid verdict that echoes no text, though the caller sent a tree", async () => {
+    // The tree is not read behind a valid verdict: only its echo is the text it judged.
+    const result = await validateMthds(
+      { files: [{ content: BUNDLE, uri: "probe.mthds" }] },
+      { baseUrl: DEFAULT_API_URL, client: onTree(() => validReport) },
+    );
+
+    expect(validReport).not.toHaveProperty("mthds_contents");
+    expect(result.structuredContent.is_valid).toBe(true);
+    expect(result.structuredContent).not.toHaveProperty("readings");
+  });
+
+  it("carries them on an invalid verdict too, which they never change", async () => {
+    const result = await validateMthds(
+      { files: [{ content: BUNDLE, uri: "probe.mthds" }] },
+      { baseUrl: DEFAULT_API_URL, client: onTree(() => invalidReport) },
+    );
+
+    expect(result.structuredContent.is_valid).toBe(false);
+    expect(result.structuredContent.readings).toEqual(expected);
+  });
+
+  it("reads a folder whole on an invalid verdict, from the main pipe its manifest names", async () => {
+    const result = await validateMthds(
+      { method_dir: "methods/probe", graph_page: false },
+      {
+        baseUrl: DEFAULT_API_URL,
+        resolver: fakeMethodResolver({
+          folder: {
+            "METHODS.toml":
+              '[package]\nmain_pipe = "other"\n\n[exports.probe]\npipes = ["other"]\n',
+            "probe.mthds": BUNDLE.replace(
+              'prompt = "Say: $topic"',
+              'prompt = "Say: $topic"\n\n[pipe.other]\ntype = "PipeLLM"\ndescription = "Other"\ninputs = { note = "Text" }\noutput = "Text"\nprompt = "Note: $note"',
+            ),
+          },
+        }),
+        client: onTree(() => invalidReport),
+      },
+    );
+
+    expect(result.structuredContent.readings?.mainPipe).toBe("probe.other");
+  });
+
+  it("carries none when no verdict was produced", async () => {
+    const result = await validateMthds(
+      { files: [{ content: BUNDLE, uri: "probe.mthds" }] },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: onTree(() => {
+          throw new ApiUnreachableError("connection refused", DEFAULT_API_URL, "ECONNREFUSED");
+        }),
+      },
+    );
+
+    expect(result.structuredContent.status).toBe("error");
+    expect(result.structuredContent).not.toHaveProperty("readings");
+  });
+
+  it("reads a valid verdict's echo of the texts it judged, whatever the selector, and nothing from the catalog", async () => {
+    // The fake can only validate: a read of the catalog would throw, so the
+    // readings come from the verdict's echo alone, the very texts it judged,
+    // never from a draft a save may have moved since.
+    for (const selector of [
+      { method_id: "mt_123@draft" },
+      { method_id: "mt_123" },
+      { method_ref: "github.com/Pipelex/methods/documents@v0.1.0" },
+    ]) {
+      const result = await validateMthds(selector, {
+        baseUrl: DEFAULT_API_URL,
+        client: {
+          validate: async () => ({
+            ...validReport,
+            mthds_contents: [BUNDLE],
+            default_pipe_ref: "probe.echo",
+          }),
+        },
+      });
+
+      expect(result.structuredContent.status).toBe("ok");
+      expect(result.structuredContent.readings).toEqual(
+        defaultReadings({ bundles: [BUNDLE], mainPipe: "probe.echo" }),
+      );
+    }
+  });
+
+  it("reads from the entry pipe the verdict names, in its domain", async () => {
+    // Two domains each declare `main`; the manifest's bare code cannot tell
+    // which, and the verdict's qualified entry pipe can.
+    const alpha = BUNDLE.replace('domain = "probe"', 'domain = "alpha"').replaceAll("echo", "main");
+    const beta = BUNDLE.replace('domain = "probe"', 'domain = "beta"').replaceAll("echo", "main");
+    const result = await validateMthds(
+      { method_dir: "methods/pair", graph_page: false },
+      {
+        baseUrl: DEFAULT_API_URL,
+        resolver: fakeMethodResolver({
+          folder: {
+            "METHODS.toml": '[package]\nmain_pipe = "main"\n',
+            "alpha.mthds": alpha,
+            "beta.mthds": beta,
+          },
+        }),
+        client: onTree(() => ({
+          ...validReport,
+          mthds_contents: [alpha, beta],
+          default_pipe_ref: "beta.main",
+        })),
+      },
+    );
+
+    expect(result.structuredContent.readings?.mainPipe).toBe("beta.main");
+    expect(result.structuredContent.readings).toEqual(
+      defaultReadings({
+        bundles: [
+          { name: "alpha.mthds", content: alpha },
+          { name: "beta.mthds", content: beta },
+        ],
+        mainPipe: "beta.main",
+      }),
+    );
+  });
+
+  it("reads from no entry pipe when the verdict names none, though the bundles declare one", async () => {
+    const answer = (report: PipelexValidationReport) =>
+      validateMthds(
+        { method_id: "mt_123@draft" },
+        { baseUrl: DEFAULT_API_URL, client: { validate: async () => report } },
+      );
+    const noEntry = defaultReadings({ bundles: [BUNDLE], mainPipe: null });
+
+    // The runner's wire shape: the member dropped, while the bundle declares
+    // main_pipe = "echo", which a selector-less run would refuse.
+    const { default_pipe_ref: _dropped, ...report } = validReport;
+    const absent = await answer({ ...report, mthds_contents: [BUNDLE] });
+    expect(absent.structuredContent.readings).toEqual(noEntry);
+    expect(absent.structuredContent.readings?.mainPipe).toBeNull();
+    expect(absent.structuredContent.readings?.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: "warning", code: "missing-main-pipe" }),
+    );
+    expect(absent.structuredContent).not.toHaveProperty("main_pipe");
+
+    // A null reads the same way.
+    const stated = await answer({
+      ...validReport,
+      mthds_contents: [BUNDLE],
+      default_pipe_ref: null,
+    });
+    expect(stated.structuredContent.readings).toEqual(noEntry);
+  });
+
+  it("does not compute readings past 256 KiB of .mthds text, and says why in one line", async () => {
+    const padded = `${BUNDLE}# ${"x".repeat(READINGS_SOURCE_CAP)}\n`;
+    const result = await validateMthds(
+      { method_id: "mt_123@draft" },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: {
+          validate: async () => ({
+            ...validReport,
+            mthds_contents: [padded],
+            default_pipe_ref: "probe.echo",
+          }),
+        },
+      },
+    );
+
+    expect(result.structuredContent).not.toHaveProperty("readings");
+    expect(result.structuredContent.is_valid).toBe(true);
+    const bytes = new TextEncoder().encode(padded).length;
+    expect(result.summary).toMatch(
+      new RegExp(
+        `\\n\\n## Readings\\n\\nThe method's readings were not computed: its \\.mthds texts come to ${bytes} bytes, over the ${READINGS_SOURCE_CAP}-byte bound on what they are read from\\.$`,
+      ),
+    );
+  });
+
+  it("answers quickly with readings-truncated for a method whose reused pipes multiply its sites", async () => {
+    // Each of 40 levels runs the one below twice: 2^40 sites unbounded.
+    let fan = `domain = "fan"\nmain_pipe = "l0"\n\n[concept]\nX = "x"\n\n`;
+    for (let level = 0; level < 40; level++) {
+      fan += `[pipe.l${level}]\ntype = "PipeSequence"\ndescription = "d"\ninputs = { x = "X" }\noutput = "X"\nsteps = [\n  { pipe = "l${level + 1}", result = "x" },\n  { pipe = "l${level + 1}", result = "x" },\n]\n\n`;
+    }
+    fan += `[pipe.l40]\ntype = "PipeLLM"\ndescription = "d"\ninputs = { x = "X" }\noutput = "X"\nprompt = "@x"\n`;
+
+    const started = performance.now();
+    const result = await validateMthds(
+      { files: [{ content: fan, uri: "fan.mthds" }] },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: onTree(() => ({
+          ...validReport,
+          mthds_contents: [fan],
+          default_pipe_ref: "fan.l0",
+        })),
+      },
+    );
+    expect(performance.now() - started).toBeLessThan(2000);
+
+    const readings = result.structuredContent.readings;
+    expect(readings?.mainPipe).toBe("fan.l0");
+    const truncated = readings?.diagnostics.find((d) => d.code === "readings-truncated");
+    expect(truncated?.message).toContain(`${READINGS_MAX_SITES} sites`);
+    expect(readings?.diagnostics.map((d) => d.code)).toContain(READINGS_COMPACTED_CODE);
+    expect(new TextEncoder().encode(JSON.stringify(readings)).length).toBeLessThanOrEqual(
+      READINGS_CAP,
+    );
+    expect(result.structuredContent.is_valid).toBe(true);
+  });
+
+  it("never relays a bundle's source text through a TOML parse diagnostic", async () => {
+    const marker = "SOURCE-LINE-MARKER-7f3a";
+    const broken = `domain = "leak"\n\n[pipe.leak]\ndescription = "${marker}" = [unclosed\n`;
+    const result = await validateMthds(
+      {
+        files: [
+          { content: broken, uri: "broken.mthds" },
+          { content: BUNDLE, uri: "probe.mthds" },
+        ],
+      },
+      { baseUrl: DEFAULT_API_URL, client: onTree(() => invalidReport) },
+    );
+
+    const readings = result.structuredContent.readings;
+    expect(readings?.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "toml-parse-error" }),
+    );
+    expect(JSON.stringify(readings)).not.toContain(marker);
+    expect(JSON.stringify(toolResult(result))).not.toContain(marker);
+  });
+
+  it("carries none on an invalid verdict of an id or an address, which echoes no text", async () => {
+    for (const selector of [
+      { method_id: "mt_123@draft" },
+      { method_id: "mt_123" },
+      { method_id: "mt_123@2" },
+      { method_ref: "github.com/Pipelex/methods/documents@v0.1.0" },
+    ]) {
+      const result = await validateMthds(selector, {
+        baseUrl: DEFAULT_API_URL,
+        client: { validate: async () => invalidReport },
+      });
+
+      expect(result.structuredContent.is_valid).toBe(false);
+      expect(result.structuredContent).not.toHaveProperty("readings");
+    }
+  });
+
+  it("past the cap, carries the compact form, the verdict untouched", async () => {
+    const big = chainBundle(40);
+    const result = await validateMthds(
+      { method_id: "mt_123@draft" },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: {
+          validate: async () => ({
+            ...validReport,
+            mthds_contents: [big],
+            default_pipe_ref: "chain.main",
+          }),
+        },
+      },
+    );
+
+    const readings = result.structuredContent.readings;
+    expect(readings).toBeDefined();
+    expect(readings).not.toHaveProperty("sites");
+    expect(readings).not.toHaveProperty("values");
+    expect(readings?.pipes).toHaveProperty("chain.s39");
+    expect(readings?.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
+      READINGS_COMPACTED_CODE,
+    );
+    expect(new TextEncoder().encode(JSON.stringify(readings)).length).toBeLessThanOrEqual(
+      READINGS_CAP,
+    );
+    expect(result.structuredContent.is_valid).toBe(true);
+    expect(result.summary).not.toContain("## Readings");
+  });
+
+  it("leaves them out when even the compact form is past the cap, and says so in the text", async () => {
+    const result = await validateMthds(
+      { method_id: "mt_123@draft" },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: {
+          validate: async () => ({
+            ...validReport,
+            mthds_contents: [chainBundle(400)],
+            default_pipe_ref: "chain.main",
+          }),
+        },
+      },
+    );
+
+    expect(result.structuredContent).not.toHaveProperty("readings");
+    expect(result.structuredContent.is_valid).toBe(true);
+    expect(result.summary).toMatch(
+      new RegExp(
+        `## Readings\\n\\nThe method's readings were left out: .* over the ${READINGS_CAP}-byte bound`,
+      ),
+    );
+  });
+});
+
+/** A sequence of `steps` LLM steps, each reading the value the one before wrote. */
+function chainBundle(steps: number): string {
+  let text = `domain = "chain"\nmain_pipe = "main"\n\n[concept]\nX = "x"\n\n[pipe.main]\ntype = "PipeSequence"\ndescription = "d"\ninputs = { x0 = "X" }\noutput = "X"\nsteps = [\n`;
+  for (let index = 0; index < steps; index++) {
+    text += `  { pipe = "s${index}", result = "x${index + 1}" },\n`;
+  }
+  text += "]\n\n";
+  for (let index = 0; index < steps; index++) {
+    text += `[pipe.s${index}]\ntype = "PipeLLM"\ndescription = "d"\ninputs = { x${index} = "X" }\noutput = "X"\nprompt = "@x${index}"\n\n`;
+  }
+  return text;
+}
 
 describe("the method graph page", () => {
   const tempDirs: string[] = [];
