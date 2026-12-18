@@ -25,7 +25,6 @@ import type { GraphPageFile, GraphPageOutcome } from "./graph-page.js";
 import {
   METHOD_REF_GRAMMAR,
   asRecord,
-  blueprintMainPipeRefOf,
   buildApiConfig,
   createPipelexApiClient,
   faultsProblem,
@@ -56,6 +55,7 @@ import type {
 } from "./shared.js";
 import {
   READINGS_CAP,
+  READINGS_SOURCE_CAP,
   boundReadings,
   methodReadingsSchema,
   readingsOfTree,
@@ -378,8 +378,7 @@ export interface ValidationResult {
   graphPage?: GraphPageOutcome;
   /**
    * The effective entry pipe as a namespaced `pipe_ref` (`defaultPipeRefOf`:
-   * the report's `default_pipe_ref`, the blueprint's `domain.main_pipe` only
-   * behind an absent field). It rides `_meta.main_pipe_ref` on every valid
+   * the report's `default_pipe_ref`, and nothing behind it). It rides `_meta.main_pipe_ref` on every valid
    * verdict that settles one, the signature's ref being the same, so a raw MCP
    * consumer can read it without parsing the report. Absent when nothing
    * settled an entry pipe.
@@ -541,17 +540,17 @@ interface ValidatedRequest {
  * A produced verdict with the method's readings (`readings.ts`), always of the
  * texts the verdict judged. A valid verdict echoes them, `mthds_contents`,
  * whatever the selector, so its readings are read from the echo, from the
- * entry pipe it names ({@link readingsEntryOf}, which reads a stated `null` as
- * no entry pipe): nothing is read back from the catalog, and a save or a
- * publish landing after the verdict cannot slip another revision under it. A
- * tree's own texts stand in only when a runner predating the echo sent none.
- * An invalid verdict echoes nothing, so only a tree the caller sent, whose
+ * entry pipe it names, or from none when it names none ({@link readingsEntryOf}):
+ * nothing is read back from the catalog, and a save or a publish landing after
+ * the verdict cannot slip another revision under it. An invalid verdict
+ * echoes nothing, so only a tree the caller sent, whose
  * texts are its own, is read then; an invalid verdict of a `method_ref` or a
  * `method_id` carries none, since what the selector names may have moved since
  * the server read it. A call that produced no verdict carries none either: its
  * one problem is the answer. The readings never change the verdict: past
- * `READINGS_CAP` they ride in their compact form, or not at all, which the
- * summary then says.
+ * `READINGS_SOURCE_CAP` bytes of `.mthds` text they are not computed, and past
+ * `READINGS_CAP` they ride in a compact form, or not at all; the summary says
+ * when they are left out.
  */
 function withReadings(
   validated: ValidatedRequest,
@@ -561,18 +560,25 @@ function withReadings(
   if (result.structuredContent.status !== "ok" || report === undefined) {
     return result;
   }
-  const readings =
-    (report.is_valid
-      ? readingsOfValidated(
-          report.mthds_contents,
-          readingsEntryOf(report as PipelexValidationReport),
-          tree?.files,
-        )
-      : undefined) ?? (tree === undefined ? undefined : readingsOfTree(tree.files));
-  if (readings === undefined) {
+  const read = report.is_valid
+    ? readingsOfValidated(
+        report.mthds_contents,
+        readingsEntryOf(report as PipelexValidationReport),
+        tree?.files,
+      )
+    : tree === undefined
+      ? undefined
+      : readingsOfTree(tree.files);
+  if (read === undefined) {
     return result;
   }
-  const bounded = boundReadings(readings);
+  if (read.outcome === "source-too-large") {
+    return {
+      ...result,
+      summary: `${result.summary}\n\n## Readings\n\nThe method's readings were not computed: its .mthds texts come to ${read.bytes} bytes, over the ${READINGS_SOURCE_CAP}-byte bound on what they are read from.`,
+    };
+  }
+  const bounded = boundReadings(read.readings);
   if (bounded.outcome === "omitted") {
     return {
       ...result,
@@ -1110,53 +1116,39 @@ function isPresenceMarker(value: unknown): value is PresenceMarker {
  * The pipe a selector-less run of this same request would execute, or undefined
  * when nothing settles one.
  *
- * The server's own `default_pipe_ref` wins unconditionally: it is the only
+ * The server's own `default_pipe_ref` is the answer: it is the only
  * signal that knows a `method_ref` package's manifest (`METHODS.toml`), whose
  * `main_pipe` outranks the bundle-level declaration on the run and build
  * routes, so a package where the two differ would otherwise get a signature
  * typing a call site `mthds_run` will not run.
  *
- * The three arms are distinct on purpose, and `null` is not `undefined` here:
+ * The field is the whole signal, and the blueprint is never consulted behind it:
  *
  * - a non-empty string is the stated default;
- * - `null` — or any other value the field carries — is the server saying it
- *   determined **no** default (no `main_pipe` anywhere, or a manifest naming a
- *   pipe the closure does not declare or declares in several domains), which is
- *   exactly when a selector-less `mthds_run` would fail to resolve one too, so
- *   the blueprint must NOT be consulted behind it;
- * - the field being **absent** means the runner predates it, and only then does
- *   the blueprint derivation stand.
- *
- * A JSON body cannot produce an own property holding `undefined`, so reading the
- * field is the whole absence test.
+ * - its absence, which is how the runner says it determined **no** default
+ *   (it drops an unset member from the body rather than sending `null`: no
+ *   `main_pipe` anywhere, a manifest naming none while a bundle declares one,
+ *   several bundles each declaring one, or a manifest naming a pipe the closure
+ *   does not declare or declares in several domains), is exactly when a
+ *   selector-less `mthds_run` would fail to resolve one too, so no signature is
+ *   typed then;
+ * - `null`, or any other value the field carries, reads the same way.
  */
 export function defaultPipeRefOf(report: PipelexValidationReport): string | undefined {
   const stated: unknown = report.default_pipe_ref;
-  if (stated === undefined) {
-    return blueprintMainPipeRefOf(report.bundle_blueprint);
-  }
   return typeof stated === "string" && stated.length > 0 ? stated : undefined;
 }
 
 /**
  * The entry pipe a valid verdict's readings start from, as the `mthds`
- * package's `MethodSource.mainPipe` takes it, which keeps the three arms of
- * `default_pipe_ref` apart where {@link defaultPipeRefOf} folds two of them:
- *
- * - a non-empty string is the stated entry pipe, read from as given;
- * - `null`, or any other value the field carries, is the server stating that
- *   the method has **no** entry pipe, so the readings start from none, with the
- *   package's `missing-main-pipe` warning, rather than from a `main_pipe` the
- *   bundles declare that a selector-less run would not execute;
- * - an **absent** field, a runner predating it, is `undefined`, and the
- *   package reads from the `main_pipe` the bundles declare.
+ * package's `MethodSource.mainPipe` takes it: the pipe {@link defaultPipeRefOf}
+ * reads, else `null`, no entry pipe, so the readings start from none, with the
+ * package's `missing-main-pipe` warning, rather than from a `main_pipe` the
+ * bundles declare that a selector-less run would not execute. Never
+ * `undefined`, which would let the package fall back to the bundles' own.
  */
-export function readingsEntryOf(report: PipelexValidationReport): string | null | undefined {
-  const stated: unknown = report.default_pipe_ref;
-  if (stated === undefined) {
-    return undefined;
-  }
-  return typeof stated === "string" && stated.length > 0 ? stated : null;
+export function readingsEntryOf(report: PipelexValidationReport): string | null {
+  return defaultPipeRefOf(report) ?? null;
 }
 
 /** A call that produced no verdict: its one problem, and the problem's summary. */

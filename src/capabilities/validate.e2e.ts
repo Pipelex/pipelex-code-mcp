@@ -135,15 +135,13 @@ describe("mthds_validate (live)", () => {
   // deployment predating the field, that IS the finding, which is the design:
   // the probe is the assertion, the field arrives or it does not.)
   //
-  // It matters more now than when it was parked. The projection prefers the
-  // report's `default_pipe_ref` and falls back to the blueprint derivation only
-  // when the field is ABSENT, which is what keeps every assertion above green
-  // while a by-address signature quietly goes back to naming a pipe a run will
-  // not execute — and since `@pipelex/sdk` 0.19.0 a STATED null is a refusal
-  // rather than a fall-through, so the field's presence now changes behaviour
-  // rather than only sharpening it. This is the one check the fallback cannot
-  // stand in for, and it needs an unseamed client because the capability
-  // returns the projection, not the report.
+  // It matters more now than when it was parked. The projection reads the
+  // report's `default_pipe_ref` alone, its absence meaning no entry pipe (the
+  // runner drops an unset member rather than sending null), so a deployment
+  // that stopped serving the field would quietly lose every signature and
+  // every reading's entry pipe. This is the check that catches it, and it
+  // needs an unseamed client because the capability returns the projection,
+  // not the report.
   it("serves the effective entry pipe as its own report field", async () => {
     const report = await liveClient().validate(
       { contents: { "main.mthds": FIXTURE_BUNDLE } },
@@ -156,9 +154,8 @@ describe("mthds_validate (live)", () => {
 
     expect(report.is_valid).toBe(true);
     // A tree without a manifest states no entry, so the effective entry is
-    // the closure's own `main_pipe`, qualified — the same value the blueprint
-    // derivation reaches. The point of the assertion is that the SERVER
-    // stated it.
+    // the closure's own `main_pipe`, qualified. The point of the assertion is
+    // that the SERVER stated it.
     expect((report as PipelexValidationReport).default_pipe_ref).toBe(FIXTURE_PIPE_REF);
   });
 
@@ -241,8 +238,8 @@ describe.skipIf(!SERVES_SELECTORS)("mthds_validate by selector (live)", () => {
     expect(result.structuredContent.status).toBe("ok");
     expect(result.structuredContent.is_valid).toBe(true);
     // This package DOES settle an entry pipe, and it is the report's own
-    // `default_pipe_ref` that settles it — NOT the blueprint fallback, whose
-    // `main_pipe` is null here. Naming the pipe is the point: "a valid verdict"
+    // `default_pipe_ref` that settles it, while the blueprint's `main_pipe` is
+    // null here. Naming the pipe is the point: "a valid verdict"
     // is what ANY method returns, so the ref is what proves the server resolved
     // THIS address rather than some other valid source, and a by-address
     // signature naming a pipe a run would not execute is exactly the drift this

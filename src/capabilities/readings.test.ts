@@ -5,13 +5,28 @@ import { READINGS_MAX_SITES, defaultReadings } from "mthds/readings";
 import {
   READINGS_CAP,
   READINGS_COMPACTED_CODE,
+  READINGS_SOURCE_CAP,
   boundReadings,
   methodReadingsSchema,
-  readingsOfTree,
-  readingsOfValidated,
+  readingsOfTree as outcomeOfTree,
+  readingsOfValidated as outcomeOfValidated,
 } from "./readings.js";
+import type { ReadingsOutcome } from "./readings.js";
 
 const encoder = new TextEncoder();
+
+/** The readings an outcome carries, `undefined` when it carries none. */
+function readingsOf(outcome: ReadingsOutcome | undefined) {
+  return outcome?.outcome === "read" ? outcome.readings : undefined;
+}
+
+function readingsOfTree(...args: Parameters<typeof outcomeOfTree>) {
+  return readingsOf(outcomeOfTree(...args));
+}
+
+function readingsOfValidated(...args: Parameters<typeof outcomeOfValidated>) {
+  return readingsOf(outcomeOfValidated(...args));
+}
 
 /** A one-step method: an LLM step writing the method's text from a topic. */
 const ECHO_BUNDLE = `domain = "probe"
@@ -182,12 +197,8 @@ describe("readingsOfValidated", () => {
     expect(readingsOfValidated([ECHO_BUNDLE], "probe.echo", tree)?.mainPipe).toBe("probe.echo");
   });
 
-  it("reads the bundles' own main pipe when the verdict says nothing of the entry pipe", () => {
-    expect(readingsOfValidated([ECHO_BUNDLE], undefined)?.mainPipe).toBe("probe.echo");
-  });
-
-  it("reads from no entry pipe when the verdict states there is none, with the package's warning", () => {
-    // The bundle declares main_pipe = "echo", which a stated null must not bring back.
+  it("reads from no entry pipe when the verdict names none, with the package's warning", () => {
+    // The bundle declares main_pipe = "echo", which a verdict naming no entry must not bring back.
     const readings = readingsOfValidated([ECHO_BUNDLE], null);
 
     expect(readings).toEqual(defaultReadings({ bundles: [ECHO_BUNDLE], mainPipe: null }));
@@ -203,6 +214,43 @@ describe("readingsOfValidated", () => {
     expect(readingsOfValidated([], "probe.echo")).toBeUndefined();
     expect(readingsOfValidated([ECHO_BUNDLE, 7], "probe.echo")).toBeUndefined();
     expect(readingsOfValidated("probe", "probe.echo")).toBeUndefined();
+  });
+
+  it("reads nothing past the bound on source text, and says how large the texts were", () => {
+    // Just over the bound, across two bundles: the package is never called.
+    const padding = `# ${"x".repeat(READINGS_SOURCE_CAP / 2)}\n`;
+    const texts = [ECHO_BUNDLE + padding, TWO_PIPES_BUNDLE + padding];
+    const bytes = texts.reduce((total, text) => total + encoder.encode(text).length, 0);
+    expect(bytes).toBeGreaterThan(READINGS_SOURCE_CAP);
+
+    expect(outcomeOfValidated(texts, "probe.echo")).toEqual({
+      outcome: "source-too-large",
+      bytes,
+    });
+    expect(outcomeOfTree([file("a.mthds", texts[0]!), file("b.mthds", texts[1]!)])).toEqual({
+      outcome: "source-too-large",
+      bytes,
+    });
+    // At the bound exactly, they are read.
+    const atCap =
+      ECHO_BUNDLE +
+      `#${"x".repeat(READINGS_SOURCE_CAP - encoder.encode(ECHO_BUNDLE).length - 2)}\n`;
+    expect(encoder.encode(atCap).length).toBe(READINGS_SOURCE_CAP);
+    expect(outcomeOfValidated([atCap], "probe.echo")?.outcome).toBe("read");
+  });
+
+  it("keeps readings whose source or severity carries a value a later package adds", () => {
+    const readings = readingsOfValidated([ECHO_BUNDLE], "probe.echo")!;
+    const later = {
+      ...readings,
+      inputs: readings.inputs.map((input) => ({
+        ...input,
+        role: { ...input.role, source: { from: "inferred", rule: "role.later" } },
+      })),
+      diagnostics: [{ severity: "info", code: "later", message: "a later severity" }],
+    };
+
+    expect(methodReadingsSchema.safeParse(later).success).toBe(true);
   });
 });
 

@@ -23,8 +23,11 @@ import { z } from "zod";
  * The package bounds its own walk: a method that reuses pipes, whose tree of
  * sites grows exponentially with its nesting, stops at `READINGS_MAX_SITES`
  * sites or `READINGS_MAX_DEPTH` levels with a `readings-truncated` diagnostic,
- * in time linear in what it kept. So the workshop puts no bound of its own on
- * the computation; {@link READINGS_CAP} bounds only the answer's size.
+ * in time linear in what it kept. Its reading of a bundle's text is not yet
+ * linear in the text's size, so the workshop skips the computation past
+ * {@link READINGS_SOURCE_CAP} bytes of `.mthds` text, readings of a method that
+ * large being over the answer's bound anyway; {@link READINGS_CAP} bounds the
+ * answer's size.
  */
 
 /** The manifest whose `[package] main_pipe` names the pipe the readings start from. */
@@ -38,6 +41,15 @@ const MANIFEST_NAME = "METHODS.toml";
  * forms ({@link boundReadings}), and past it again none.
  */
 export const READINGS_CAP = 32 * 1024;
+
+/**
+ * The most bytes of `.mthds` text the readings are computed from. The
+ * package's reading of a condition rescans its whole bundle, so its time grows
+ * with the square of a bundle's size (seconds past half a megabyte), and the
+ * readings of a method this large always exceed {@link READINGS_CAP} even in
+ * their smaller compact form, so past it they are not computed at all.
+ */
+export const READINGS_SOURCE_CAP = 256 * 1024;
 
 /** The diagnostic code a compact form carries, saying what was left out. */
 export const READINGS_COMPACTED_CODE = "readings-compacted";
@@ -55,7 +67,7 @@ export const READINGS_COMPACTED_CODE = "readings-compacted";
 // no shared definition here, so every one would be repeated at each of the
 // readings' many uses, and the field's own description says what they mean.
 const readingSourceSchema = z.looseObject({
-  from: z.enum(["stated", "derived"]),
+  from: z.string(),
   pipe: z.string().optional(),
   concept: z.string().optional(),
   rule: z.string().optional(),
@@ -113,7 +125,7 @@ const valueReadingsSchema = z.looseObject({
 });
 
 const readingsDiagnosticSchema = z.looseObject({
-  severity: z.enum(["warning", "error"]),
+  severity: z.string(),
   code: z.string(),
   message: z.string(),
   path: z.string().optional(),
@@ -157,7 +169,7 @@ export const methodReadingsSchema = z
       .describe("What could not be read; the readings cover the rest."),
   })
   .describe(
-    "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Read from the texts the verdict judged: on a valid verdict, the ones it echoes, from the entry pipe it names; on an invalid one, only for method_dir and files, the caller's own texts; a stated null entry pipe reads from none. A readings-truncated diagnostic says the package stopped its walk at its own bound on sites or depth. Absent when no verdict was produced, on an invalid verdict of method_ref or method_id, and when even the smaller compact form exceeds 32 KiB.",
+    "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Read from the texts the verdict judged: on a valid verdict, the ones it echoes, from the entry pipe it names, or from none when it names none; on an invalid one, only for method_dir and files, the caller's own texts. A readings-truncated diagnostic says the package stopped its walk at its own bound on sites or depth. Absent when no verdict was produced, on an invalid verdict of method_ref or method_id, when the .mthds texts exceed 256 KiB, and when even the smaller compact form exceeds 32 KiB.",
   );
 
 /** A readings object as the schema reads it, or `undefined` when it does not match. */
@@ -165,13 +177,36 @@ function checkedReadings(readings: MethodReadings): MethodReadings | undefined {
   return methodReadingsSchema.safeParse(readings).success ? readings : undefined;
 }
 
-/** The package's readings computed over `source`, or `undefined` when it throws, which it should never do, or answers off the schema. */
-function computedReadings(source: MethodSource): MethodReadings | undefined {
+/**
+ * What reading a method's texts gave: the readings, or the size of texts past
+ * {@link READINGS_SOURCE_CAP}, which were not read, so the answer's text can
+ * say why it carries none.
+ */
+export type ReadingsOutcome =
+  | { readonly outcome: "read"; readonly readings: MethodReadings }
+  | { readonly outcome: "source-too-large"; readonly bytes: number };
+
+/**
+ * The package's readings computed over `source`, unless its texts exceed
+ * {@link READINGS_SOURCE_CAP}; `undefined` when the package throws, which it
+ * should never do, or answers off the schema.
+ */
+function computedReadings(source: MethodSource): ReadingsOutcome | undefined {
+  const encoder = new TextEncoder();
+  let bytes = 0;
+  for (const bundle of source.bundles) {
+    bytes += encoder.encode(typeof bundle === "string" ? bundle : bundle.content).length;
+  }
+  if (bytes > READINGS_SOURCE_CAP) {
+    return { outcome: "source-too-large", bytes };
+  }
+  let readings: MethodReadings | undefined;
   try {
-    return checkedReadings(defaultReadings(source));
+    readings = checkedReadings(defaultReadings(source));
   } catch {
     return undefined;
   }
+  return readings === undefined ? undefined : { outcome: "read", readings };
 }
 
 // ── from the texts ───────────────────────────────────────────────────
@@ -187,12 +222,13 @@ export interface ReadingsSourceFile {
  * read from the main pipe its root `METHODS.toml` names, which the package
  * resolves as a runner does (no entry, with a diagnostic, where a run would be
  * refused), else from the one its bundles declare, as the `mthds readings`
- * command reads a folder. `undefined`
- * when the tree holds no `.mthds` file, when the package throws, which it
- * should never do, or when its answer does not match the output schema: the
- * readings are presentation, and their absence never costs the verdict.
+ * command reads a folder; or, past {@link READINGS_SOURCE_CAP}, the size of the
+ * texts it did not read. `undefined` when the tree holds no `.mthds` file,
+ * when the package throws, which it should never do, or when its answer does
+ * not match the output schema: the readings are presentation, and their
+ * absence never costs the verdict.
  */
-export function readingsOfTree(files: readonly ReadingsSourceFile[]): MethodReadings | undefined {
+export function readingsOfTree(files: readonly ReadingsSourceFile[]): ReadingsOutcome | undefined {
   const decoder = new TextDecoder();
   const bundles: MthdsBundleText[] = files
     .filter((file) => file.treePath.endsWith(".mthds"))
@@ -210,24 +246,25 @@ export function readingsOfTree(files: readonly ReadingsSourceFile[]): MethodRead
  * A method's readings from a valid verdict's echo of the texts it validated,
  * `mthds_contents`, in tree path order, from the entry pipe the verdict names
  * (`readingsEntryOf` in `validate.ts`): a `domain.code` it states is read from
- * as given; `null`, a verdict stating that the method has no entry pipe, reads
- * from none, every pipe then reading as the main pipe of a method of its own,
- * with the package's `missing-main-pipe` warning; `undefined`, a runner
- * predating the field, reads from the one the bundles declare. Nothing is read
- * from the catalog or from disk, so the readings describe exactly the content
- * the verdict judged, whichever selector named it.
+ * as given, and `null`, a verdict naming no entry pipe, reads from none, every
+ * pipe then reading as the main pipe of a method of its own, with the
+ * package's `missing-main-pipe` warning, never from a `main_pipe` the bundles
+ * declare that a selector-less run would not execute. Nothing is read from the
+ * catalog or from disk, so the readings describe exactly the content the
+ * verdict judged, whichever selector named it.
  *
  * Each bundle is named by its tree path when the tree the caller sent is at
  * hand and its `.mthds` texts are the echo, text for text, so a diagnostic
- * names the file; otherwise by its place in the echo. `undefined` when the
- * echo is absent, empty or not a list of texts, which a verdict from a runner
- * predating it sends, and whenever {@link readingsOfTree} gives none.
+ * names the file; otherwise by its place in the echo. Past
+ * {@link READINGS_SOURCE_CAP}, the size of the texts it did not read.
+ * `undefined` when the echo is absent, empty or not a list of texts, and
+ * whenever the package throws or answers off the output schema.
  */
 export function readingsOfValidated(
   echo: unknown,
-  mainPipe: string | null | undefined,
+  mainPipe: string | null,
   tree?: readonly ReadingsSourceFile[],
-): MethodReadings | undefined {
+): ReadingsOutcome | undefined {
   if (!Array.isArray(echo) || echo.length === 0) {
     return undefined;
   }
@@ -243,7 +280,7 @@ export function readingsOfValidated(
     const name = names?.[index];
     return name === undefined ? content : { name, content };
   });
-  return computedReadings(mainPipe === undefined ? { bundles } : { bundles, mainPipe });
+  return computedReadings({ bundles, mainPipe });
 }
 
 /** The tree paths of `tree`'s `.mthds` files when their texts are `texts`, in order; `undefined` otherwise. */

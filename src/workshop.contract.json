@@ -1553,11 +1553,7 @@
                           "type": "object",
                           "properties": {
                             "from": {
-                              "type": "string",
-                              "enum": [
-                                "stated",
-                                "derived"
-                              ]
+                              "type": "string"
                             },
                             "pipe": {
                               "type": "string"
@@ -1597,11 +1593,7 @@
                           "type": "object",
                           "properties": {
                             "from": {
-                              "type": "string",
-                              "enum": [
-                                "stated",
-                                "derived"
-                              ]
+                              "type": "string"
                             },
                             "pipe": {
                               "type": "string"
@@ -1641,11 +1633,7 @@
                           "type": "object",
                           "properties": {
                             "from": {
-                              "type": "string",
-                              "enum": [
-                                "stated",
-                                "derived"
-                              ]
+                              "type": "string"
                             },
                             "pipe": {
                               "type": "string"
@@ -1685,11 +1673,7 @@
                           "type": "object",
                           "properties": {
                             "from": {
-                              "type": "string",
-                              "enum": [
-                                "stated",
-                                "derived"
-                              ]
+                              "type": "string"
                             },
                             "pipe": {
                               "type": "string"
@@ -1765,11 +1749,7 @@
                               "type": "object",
                               "properties": {
                                 "from": {
-                                  "type": "string",
-                                  "enum": [
-                                    "stated",
-                                    "derived"
-                                  ]
+                                  "type": "string"
                                 },
                                 "pipe": {
                                   "type": "string"
@@ -1809,11 +1789,7 @@
                               "type": "object",
                               "properties": {
                                 "from": {
-                                  "type": "string",
-                                  "enum": [
-                                    "stated",
-                                    "derived"
-                                  ]
+                                  "type": "string"
                                 },
                                 "pipe": {
                                   "type": "string"
@@ -1853,11 +1829,7 @@
                               "type": "object",
                               "properties": {
                                 "from": {
-                                  "type": "string",
-                                  "enum": [
-                                    "stated",
-                                    "derived"
-                                  ]
+                                  "type": "string"
                                 },
                                 "pipe": {
                                   "type": "string"
@@ -1897,11 +1869,7 @@
                               "type": "object",
                               "properties": {
                                 "from": {
-                                  "type": "string",
-                                  "enum": [
-                                    "stated",
-                                    "derived"
-                                  ]
+                                  "type": "string"
                                 },
                                 "pipe": {
                                   "type": "string"
@@ -1986,11 +1954,7 @@
                               "type": "object",
                               "properties": {
                                 "from": {
-                                  "type": "string",
-                                  "enum": [
-                                    "stated",
-                                    "derived"
-                                  ]
+                                  "type": "string"
                                 },
                                 "pipe": {
                                   "type": "string"
@@ -2037,11 +2001,7 @@
                               "type": "object",
                               "properties": {
                                 "from": {
-                                  "type": "string",
-                                  "enum": [
-                                    "stated",
-                                    "derived"
-                                  ]
+                                  "type": "string"
                                 },
                                 "pipe": {
                                   "type": "string"
@@ -2088,11 +2048,7 @@
                               "type": "object",
                               "properties": {
                                 "from": {
-                                  "type": "string",
-                                  "enum": [
-                                    "stated",
-                                    "derived"
-                                  ]
+                                  "type": "string"
                                 },
                                 "pipe": {
                                   "type": "string"
@@ -2139,11 +2095,7 @@
                               "type": "object",
                               "properties": {
                                 "from": {
-                                  "type": "string",
-                                  "enum": [
-                                    "stated",
-                                    "derived"
-                                  ]
+                                  "type": "string"
                                 },
                                 "pipe": {
                                   "type": "string"
@@ -2217,11 +2169,7 @@
                           "type": "object",
                           "properties": {
                             "from": {
-                              "type": "string",
-                              "enum": [
-                                "stated",
-                                "derived"
-                              ]
+                              "type": "string"
                             },
                             "pipe": {
                               "type": "string"
@@ -2302,11 +2250,7 @@
                           "type": "object",
                           "properties": {
                             "from": {
-                              "type": "string",
-                              "enum": [
-                                "stated",
-                                "derived"
-                              ]
+                              "type": "string"
                             },
                             "pipe": {
                               "type": "string"
@@ -2365,11 +2309,7 @@
                       "type": "object",
                       "properties": {
                         "from": {
-                          "type": "string",
-                          "enum": [
-                            "stated",
-                            "derived"
-                          ]
+                          "type": "string"
                         },
                         "pipe": {
                           "type": "string"
@@ -2403,11 +2343,7 @@
                   "type": "object",
                   "properties": {
                     "severity": {
-                      "type": "string",
-                      "enum": [
-                        "warning",
-                        "error"
-                      ]
+                      "type": "string"
                     },
                     "code": {
                       "type": "string"
@@ -2437,7 +2373,7 @@
               "diagnostics"
             ],
             "additionalProperties": {},
-            "description": "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Read from the texts the verdict judged: on a valid verdict, the ones it echoes, from the entry pipe it names; on an invalid one, only for method_dir and files, the caller's own texts; a stated null entry pipe reads from none. A readings-truncated diagnostic says the package stopped its walk at its own bound on sites or depth. Absent when no verdict was produced, on an invalid verdict of method_ref or method_id, and when even the smaller compact form exceeds 32 KiB."
+            "description": "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Read from the texts the verdict judged: on a valid verdict, the ones it echoes, from the entry pipe it names, or from none when it names none; on an invalid one, only for method_dir and files, the caller's own texts. A readings-truncated diagnostic says the package stopped its walk at its own bound on sites or depth. Absent when no verdict was produced, on an invalid verdict of method_ref or method_id, when the .mthds texts exceed 256 KiB, and when even the smaller compact form exceeds 32 KiB."
           },
           "warnings": {
             "description": "A valid verdict's advisory findings, one problem item each, which never change is_valid; absent when there are none. A finding of a PipeDocGen step's template check, such as a field that matches no input, is a pipelex.docgen.template_warning item naming the template and the finding, located at its pipe.",

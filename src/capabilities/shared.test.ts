@@ -18,7 +18,6 @@ import {
   ALLOW_HTTP_ENV,
   allowsPlainHttp,
   argumentProblem,
-  blueprintMainPipeRefOf,
   buildApiConfig,
   buildArtifactFetchConfig,
   createPipelexApiClient,
@@ -1791,52 +1790,6 @@ describe("mayHoldStoredTexts", () => {
     expect(mayHoldStoredTexts(NOTES_DOCUMENT)).toBe(false);
     expect(mayHoldStoredTexts({ url: "pipelex-storage://k", size: 3, text: "abc" })).toBe(false);
     expect(mayHoldStoredTexts([{ url: "pipelex-storage://k" }, "x", null])).toBe(false);
-  });
-});
-
-describe("blueprintMainPipeRefOf", () => {
-  it("qualifies a bare main_pipe with the blueprint's domain", () => {
-    expect(blueprintMainPipeRefOf({ domain: "demo", main_pipe: "main" })).toBe("demo.main");
-  });
-
-  it("leaves an already-qualified main_pipe alone", () => {
-    // The regression this function exists to hold: prefixing unconditionally
-    // turned a cross-domain main_pipe into `demo.other.shout`, a ref that keys
-    // neither pipe_io_contracts nor input_form, so the signature went missing
-    // rather than being found.
-    expect(blueprintMainPipeRefOf({ domain: "demo", main_pipe: "other.shout" })).toBe(
-      "other.shout",
-    );
-  });
-
-  it("answers nothing for a blueprint that declares no usable main pipe", () => {
-    expect(blueprintMainPipeRefOf({ domain: "demo" })).toBeUndefined();
-    expect(blueprintMainPipeRefOf({ domain: "demo", main_pipe: "" })).toBeUndefined();
-    expect(blueprintMainPipeRefOf({ domain: "demo", main_pipe: 7 })).toBeUndefined();
-    // A bare main_pipe with no domain to qualify it cannot key either map.
-    expect(blueprintMainPipeRefOf({ main_pipe: "main" })).toBeUndefined();
-  });
-
-  it("trims both members, as the SDK does", () => {
-    // Load-bearing, not cosmetic: the SDK reads both through its own
-    // `nonEmptyString`, and `mthds_prepare_inputs` delegates to the SDK.
-    // Untrimmed, a padded `main_pipe` keyed nothing here and `demo.main` there.
-    // Nothing upstream strips it: `DomainBlueprint.main_pipe` is a bare `str`
-    // with no validator.
-    expect(blueprintMainPipeRefOf({ domain: "demo", main_pipe: "  main  " })).toBe("demo.main");
-    expect(blueprintMainPipeRefOf({ domain: "  demo  ", main_pipe: "main" })).toBe("demo.main");
-    expect(blueprintMainPipeRefOf({ domain: "demo", main_pipe: "  other.shout  " })).toBe(
-      "other.shout",
-    );
-    // Whitespace-only is still empty, on both members.
-    expect(blueprintMainPipeRefOf({ domain: "demo", main_pipe: "   " })).toBeUndefined();
-    expect(blueprintMainPipeRefOf({ domain: "   ", main_pipe: "main" })).toBeUndefined();
-  });
-
-  it("treats a blueprint that is not an object as declaring nothing", () => {
-    for (const blueprint of [undefined, null, "demo.main", 7, ["demo.main"]]) {
-      expect(blueprintMainPipeRefOf(blueprint)).toBeUndefined();
-    }
   });
 });
 

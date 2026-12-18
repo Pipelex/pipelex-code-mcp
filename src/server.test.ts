@@ -721,22 +721,20 @@ describe("the entry point's login dispatch", () => {
 // test above proves the shell advertises nothing even on a report that has
 // everything a form needs.
 //
-// The blueprint states its `domain` so the SIGNATURE projects. The artifacts
-// are keyed `demo.main`, so a domainless blueprint derives the bare ref `main`,
-// misses the contract map, and emits no `main_pipe` — which the summary
-// assertion above reads as a missing `## Main pipe` section. Measured rather
-// than argued: drop the domain and leave the shell gate alone, and that is the
-// assertion that fails, on `"# Valid"` against the expected
-// `"# Valid\n\n## Main pipe\n\n..."`.
+// The report states its `default_pipe_ref` so the SIGNATURE projects: the
+// artifacts are keyed `demo.main`, and a report that leaves the field out, the
+// runner's way of saying it settled no entry pipe, emits no `main_pipe`, which
+// the summary assertion above reads as a missing `## Main pipe` section.
 //
-// The domain is NOT what makes this test non-vacuous, and must not be read that
-// way: the GRAPH advert alone does that, since `dry_run_graph` rides on the
-// shell gate and on nothing else. A shell that registered views turns
+// The entry pipe is NOT what makes this test non-vacuous, and must not be read
+// that way: the GRAPH advert alone does that, since `dry_run_graph` rides on
+// the shell gate and on nothing else. A shell that registered views turns
 // `available_view_specs` into `["dry_run_graph"]` — the very first assertion —
-// with the domain or without it.
+// with the entry pipe or without it.
 const validReport: PipelexValidationReport = {
   is_valid: true,
   bundle_blueprint: { domain: "demo", main_pipe: "main" },
+  default_pipe_ref: "demo.main",
   pipe_io_contracts: {
     "demo.main": {
       inputs: {},
