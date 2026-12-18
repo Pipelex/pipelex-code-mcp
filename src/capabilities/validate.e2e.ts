@@ -153,9 +153,9 @@ describe("mthds_validate (live)", () => {
     );
 
     expect(report.is_valid).toBe(true);
-    // A tree without a manifest states no entry, so the effective entry is
-    // the closure's own `main_pipe`, qualified. The point of the assertion is
-    // that the SERVER stated it.
+    // The method has no manifest, so its entry pipe is the one `main_pipe` its
+    // bundles declare, qualified. The point of the assertion is that the SERVER
+    // stated it.
     expect((report as PipelexValidationReport).default_pipe_ref).toBe(FIXTURE_PIPE_REF);
   });
 
@@ -243,8 +243,8 @@ describe.skipIf(!SERVES_SELECTORS)("mthds_validate by selector (live)", () => {
     // is what ANY method returns, so the ref is what proves the server resolved
     // THIS address rather than some other valid source, and a by-address
     // signature naming a pipe a run would not execute is exactly the drift this
-    // pins. (The parked assertion above reads the raw field directly; it is
-    // still `it.skip`, so it says nothing about what this deployment serves.)
+    // pins. (The assertion above that reads the raw field directly covers a
+    // method with no manifest.)
     expect(result.structuredContent.main_pipe?.pipe_ref).toBe(
       "documents.extract_document_markdown",
     );

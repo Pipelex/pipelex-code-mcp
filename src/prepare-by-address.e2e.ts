@@ -8,13 +8,10 @@
  *
  * The file position is discovered through `POST /v1/validate` — the route
  * {@link PYTHON_FREE_METHOD_REF} is reserved for — while `mthds_prepare_inputs`
- * reads its own signature from `POST /v1/pipe-io`. The BUILD route is
- * deliberately not used here even though a template would also name the slot:
- * `documents@v0.1.0` declares its entry pipe in `METHODS.toml` alone, and a
- * deployment whose pin predates the manifest-aware build routes refuses it a
- * template, which would fail this suite for a reason that is not drift.
- * `inputs.e2e.ts` covers template-by-address with the constant that suits that
- * route; the reservation is written once on each constant in `e2e-support.ts`.
+ * reads its own signature from `POST /v1/pipe-io`, so the slot filled here is
+ * named by another route than the one under test. `inputs.e2e.ts` covers
+ * template-by-address; the reservation is written once on each constant in
+ * `e2e-support.ts`.
  */
 
 import { mkdtemp, rm, writeFile } from "node:fs/promises";

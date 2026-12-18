@@ -83,7 +83,7 @@ export const mthdsInputsInputSchema = {
     .string()
     .optional()
     .describe(
-      "The pipe to project, as a qualified domain.pipe_code — the same value mthds_run takes as pipe_code (the name mirrors each route: the build routes say pipe_ref, the run routes say pipe_code). Omit to default to the closure's declared main_pipe.",
+      "The pipe to project, as a qualified domain.pipe_code — the same value mthds_run takes as pipe_code (the name mirrors each route: the build routes say pipe_ref, the run routes say pipe_code). Omit for the method's entry pipe, its main_pipe.",
     ),
   explicit: z
     .boolean()
@@ -310,7 +310,7 @@ export function validateInputsRequest(input: ResolvedInputsRequest): Problem[] {
         "pipe_ref",
         "empty",
         "pipe_ref must not be empty when supplied.",
-        "Pass a qualified domain.pipe_code, or omit pipe_ref to default to the closure's main_pipe.",
+        "Pass a qualified domain.pipe_code, or omit pipe_ref for the method's entry pipe.",
       ),
     );
   }

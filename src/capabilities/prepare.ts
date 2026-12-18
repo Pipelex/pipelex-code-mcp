@@ -98,7 +98,7 @@ export const mthdsPrepareInputsInputSchema = {
     .string()
     .optional()
     .describe(
-      "The pipe whose declared signature identifies the file-bearing inputs, as a qualified domain.pipe_code — the same value mthds_run takes as pipe_code and mthds_inputs_template as pipe_ref. Omit to default to the closure's main_pipe.",
+      "The pipe whose declared signature identifies the file-bearing inputs, as a qualified domain.pipe_code — the same value mthds_run takes as pipe_code and mthds_inputs_template as pipe_ref. Omit for the method's entry pipe, its main_pipe.",
     ),
   inputs: z
     .record(z.string(), z.unknown())
@@ -575,7 +575,7 @@ export function validatePrepareInputsRequest(input: ResolvedPrepareRequest): Pro
         "pipe_ref",
         "empty",
         "pipe_ref must not be empty when supplied.",
-        "Pass a qualified domain.pipe_code, or omit pipe_ref to default to the closure's main_pipe.",
+        "Pass a qualified domain.pipe_code, or omit pipe_ref for the method's entry pipe.",
       ),
     );
   } else if (input.pipe_ref !== undefined) {
@@ -601,7 +601,7 @@ function pipeRefRefusal(pipeRef: string): Problem | undefined {
       "pipe_ref",
       "dependency_pipe",
       `pipe_ref "${pipeRef}" names a dependency package's pipe; preparation covers the method's own pipes.`,
-      "Name one of the method's own pipes as domain.pipe_code, or omit pipe_ref to default to the method's main_pipe.",
+      "Name one of the method's own pipes as domain.pipe_code, or omit pipe_ref for the method's entry pipe.",
     );
   }
   if (!pipeRef.includes(".")) {
@@ -609,7 +609,7 @@ function pipeRefRefusal(pipeRef: string): Problem | undefined {
       "pipe_ref",
       "not_qualified",
       `pipe_ref must be qualified (domain.pipe_code), got the bare "${pipeRef}".`,
-      "Qualify the pipe with its domain, as domain.pipe_code, or omit pipe_ref to default to the method's main_pipe.",
+      "Qualify the pipe with its domain, as domain.pipe_code, or omit pipe_ref for the method's entry pipe.",
     );
   }
   return undefined;

@@ -2,6 +2,12 @@
 
 This is the changelog of the workshop, `@pipelex/code-mcp` on npm (`@pipelex/mcp` up to 0.30.0): the MCP server the Pipelex Code plugin runs.
 
+## [Unreleased]
+
+### Changed
+
+- **The tools say "the method's entry pipe" for the pipe an omitted `pipe_ref` or `pipe_code` selects**: the schema descriptions of `mthds_inputs_template`, `mthds_prepare_inputs`, `mthds_run` and `mthds_validate`'s `main_pipe`, so the pinned contract, and the refusals of an empty or unqualified pipe no longer describe it as the one a bundle or the closure declares, since a method with a `METHODS.toml` starts at the manifest's `main_pipe` alone. What the tools accept and answer is unchanged.
+
 ## [0.32.0] - 2026-12-18
 
 ### Added

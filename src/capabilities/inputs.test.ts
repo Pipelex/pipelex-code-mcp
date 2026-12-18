@@ -507,20 +507,22 @@ describe("buildMthdsInputs refused pipe selections", () => {
       });
     });
 
-    it(`relays several entry pipes as the route's own problem at pipe_ref (${shape})`, async () => {
+    it(`relays a method with no entry pipe as the route's own problem (${shape})`, async () => {
       const err = refusal(422, {
-        code: "request.pipe_ambiguous",
-        title: "The pipe selection matches several pipes",
-        detail: "Several domains declare a main_pipe: a, b.",
+        code: "request.pipe_unspecified",
+        title: "No pipe is selected",
+        detail: "The request selects no pipe, and the method gives no main pipe to start from.",
         domain: "input",
-        location: { field: "pipe_ref" },
+        params: { candidates: ["a.main", "b.main"] },
       });
 
       const result = await buildMthdsInputs(selector, contextWith(err));
 
       expect(result.structuredContent.problem).toEqual(problemOf(err));
-      expect(result.structuredContent.problem?.location?.field).toBe("pipe_ref");
-      expect(result.summary).toContain("Several domains");
+      expect(result.structuredContent.problem?.params).toEqual({
+        candidates: ["a.main", "b.main"],
+      });
+      expect(result.summary).toContain("The request selects no pipe");
     });
   }
 });

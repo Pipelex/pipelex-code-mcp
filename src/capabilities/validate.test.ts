@@ -936,10 +936,9 @@ describe("the produces-images signal", () => {
 
 describe("effective entry pipe", () => {
   /**
-   * A `method_ref` package whose manifest entry (`other.shout`) is not the
-   * bundle-level `main_pipe` (`demo.main`) — the divergence the server's
-   * `default_pipe_ref` exists to state, and the only case where the two signals
-   * disagree about the pipe a selector-less run executes.
+   * A method whose manifest starts it at `other.shout` while its bundle
+   * declares `demo.main`: the bundle's declaration counts for nothing beside a
+   * manifest, which only the server's `default_pipe_ref` states.
    */
   const divergingContracts: PipeIOContracts = {
     ...orderedContracts,
@@ -990,9 +989,8 @@ describe("effective entry pipe", () => {
 
   it("omits the signature when the server states no default, blueprint or not", () => {
     // `null` is the server saying it determined no entry pipe — a manifest
-    // naming a pipe the closure declares in several domains, say. A
-    // selector-less run would fail to resolve one too, so the blueprint must
-    // not be consulted behind it.
+    // naming no `main_pipe`, say. A selector-less run would fail to resolve
+    // one too, so the blueprint must not be consulted behind it.
     const result = validationResult({ ...divergingReport, default_pipe_ref: null });
 
     expect(result.mainPipeRef).toBeUndefined();
@@ -1005,8 +1003,8 @@ describe("effective entry pipe", () => {
   it("omits the signature when the field is absent, the runner's own wire shape for no default", () => {
     // The runner drops an unset `default_pipe_ref` from the body rather than
     // sending null: a manifest naming no main_pipe beside a bundle declaring
-    // one, or two bundles each declaring one. The blueprint still says
-    // `demo.main`, and a selector-less run would refuse it.
+    // one, or two bundles each declaring one with no manifest. The blueprint
+    // still says `demo.main`, and a selector-less run would be refused.
     const { default_pipe_ref: _dropped, ...report } = divergingReport;
     expect(report).not.toHaveProperty("default_pipe_ref");
     expect(report.bundle_blueprint).toEqual({ domain: "demo", main_pipe: "main" });
@@ -2320,8 +2318,9 @@ prompt = "Say: $topic"
   });
 
   it("reads from the entry pipe the verdict names, in its domain", async () => {
-    // Two domains each declare `main`; the manifest's bare code cannot tell
-    // which, and the verdict's qualified entry pipe can.
+    // Two domains each declare `main`: the manifest's bare code does not tell
+    // which is meant, its `[exports]` do, and the verdict states the pipe they
+    // settle by its qualified ref.
     const alpha = BUNDLE.replace('domain = "probe"', 'domain = "alpha"').replaceAll("echo", "main");
     const beta = BUNDLE.replace('domain = "probe"', 'domain = "beta"').replaceAll("echo", "main");
     const result = await validateMthds(
@@ -2330,7 +2329,7 @@ prompt = "Say: $topic"
         baseUrl: DEFAULT_API_URL,
         resolver: fakeMethodResolver({
           folder: {
-            "METHODS.toml": '[package]\nmain_pipe = "main"\n',
+            "METHODS.toml": '[package]\nmain_pipe = "main"\n\n[exports.beta]\npipes = ["main"]\n',
             "alpha.mthds": alpha,
             "beta.mthds": beta,
           },
