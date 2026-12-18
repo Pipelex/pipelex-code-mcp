@@ -151,6 +151,17 @@ describe("readingsOfTree", () => {
     expect(readings?.diagnostics.map((d) => d.code)).toContain("duplicate-pipe");
   });
 
+  it("reads from no main pipe when several bundles declare one and no manifest settles it", () => {
+    // As the runner refuses it: no first-wins between the bundles' main_pipe.
+    const other = ECHO_BUNDLE.replace('domain = "probe"', 'domain = "other"');
+    const readings = readingsOfTree([file("a.mthds", ECHO_BUNDLE), file("b.mthds", other)]);
+
+    expect(readings?.mainPipe).toBeNull();
+    expect(readings?.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: "error", code: "ambiguous-main-pipe" }),
+    );
+  });
+
   it("gives readings with their diagnostics for a bundle it cannot fully read", () => {
     const readings = readingsOfTree([
       file("broken.mthds", "domain = [unclosed"),

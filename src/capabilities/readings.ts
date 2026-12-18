@@ -23,11 +23,11 @@ import { z } from "zod";
  * The package bounds its own walk: a method that reuses pipes, whose tree of
  * sites grows exponentially with its nesting, stops at `READINGS_MAX_SITES`
  * sites or `READINGS_MAX_DEPTH` levels with a `readings-truncated` diagnostic,
- * in time linear in what it kept. Its reading of a bundle's text is not yet
- * linear in the text's size, so the workshop skips the computation past
- * {@link READINGS_SOURCE_CAP} bytes of `.mthds` text, readings of a method that
- * large being over the answer's bound anyway; {@link READINGS_CAP} bounds the
- * answer's size.
+ * in time linear in what it kept, and reads a bundle's text in time linear
+ * in its size. The workshop still skips the computation past
+ * {@link READINGS_SOURCE_CAP} bytes of `.mthds` text, as a defence: readings of
+ * a method that large are over the answer's bound anyway. {@link READINGS_CAP}
+ * bounds the answer's size.
  */
 
 /** The manifest whose `[package] main_pipe` names the pipe the readings start from. */
@@ -44,10 +44,11 @@ export const READINGS_CAP = 32 * 1024;
 
 /**
  * The most bytes of `.mthds` text the readings are computed from. The
- * package's reading of a condition rescans its whole bundle, so its time grows
- * with the square of a bundle's size (seconds past half a megabyte), and the
  * readings of a method this large always exceed {@link READINGS_CAP} even in
- * their smaller compact form, so past it they are not computed at all.
+ * their smaller compact form, so past it they are not computed at all: a
+ * defence that keeps the cost of a call that could carry no readings off the
+ * package's reading of the texts, which an earlier release did in time
+ * quadratic in a bundle's size.
  */
 export const READINGS_SOURCE_CAP = 256 * 1024;
 
@@ -221,7 +222,8 @@ export interface ReadingsSourceFile {
  * A method's readings from its tree: its `.mthds` files in tree path order,
  * read from the main pipe its root `METHODS.toml` names, which the package
  * resolves as a runner does (no entry, with a diagnostic, where a run would be
- * refused), else from the one its bundles declare, as the `mthds readings`
+ * refused), else from the one `main_pipe` its bundles declare (none, with an
+ * `ambiguous-main-pipe` error, when several do), as the `mthds readings`
  * command reads a folder; or, past {@link READINGS_SOURCE_CAP}, the size of the
  * texts it did not read. `undefined` when the tree holds no `.mthds` file,
  * when the package throws, which it should never do, or when its answer does
