@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultReadings } from "mthds/readings";
+import { READINGS_MAX_SITES, defaultReadings } from "mthds/readings";
 
 import {
   READINGS_CAP,
@@ -88,8 +88,9 @@ describe("readingsOfTree", () => {
     });
   });
 
-  it("reads from the main pipe the root METHODS.toml names", () => {
-    const manifest = '[package]\naddress = "github.com/acme/pair"\nmain_pipe = "pair.second"\n';
+  it("reads from the main pipe the root METHODS.toml names, resolved as a runner resolves it", () => {
+    const manifest =
+      '[package]\naddress = "github.com/acme/pair"\nmain_pipe = "second"\n\n[exports.pair]\npipes = ["second"]\n';
     const readings = readingsOfTree([
       file("METHODS.toml", manifest),
       file("pair.mthds", TWO_PIPES_BUNDLE),
@@ -99,13 +100,29 @@ describe("readingsOfTree", () => {
     expect(readings?.inputs.map((input) => input.name)).toEqual(["note"]);
   });
 
-  it("reads from the bundles' own main pipe when the manifest cannot be read", () => {
+  it("reads from no main pipe when the manifest cannot be read, as a run would have none", () => {
     const readings = readingsOfTree([
       file("METHODS.toml", "[package\nmain_pipe ="),
       file("probe.mthds", ECHO_BUNDLE),
     ]);
 
-    expect(readings?.mainPipe).toBe("probe.echo");
+    expect(readings?.mainPipe).toBeNull();
+    expect(readings?.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "invalid-manifest" }),
+    );
+  });
+
+  it("never carries a bundle's source text in a TOML parse diagnostic", () => {
+    // The faulty line holds a marker: a parse error that quoted the line it
+    // failed on would carry it, and with it whatever the line held.
+    const marker = "SOURCE-LINE-MARKER-7f3a";
+    const broken = `domain = "leak"\n\n[pipe.leak]\ndescription = "${marker}" = [unclosed\n`;
+    const readings = readingsOfTree([file("broken.mthds", broken)]);
+
+    const parseErrors = readings?.diagnostics.filter((d) => d.code === "toml-parse-error");
+    expect(parseErrors).toHaveLength(1);
+    expect(parseErrors?.[0]?.message).toMatch(/line \d+, column \d+/);
+    expect(JSON.stringify(readings)).not.toContain(marker);
   });
 
   it("reads the .mthds files only, in the order given, which is tree path order", () => {
@@ -165,8 +182,20 @@ describe("readingsOfValidated", () => {
     expect(readingsOfValidated([ECHO_BUNDLE], "probe.echo", tree)?.mainPipe).toBe("probe.echo");
   });
 
-  it("reads the bundles' own main pipe when the verdict names no entry pipe", () => {
+  it("reads the bundles' own main pipe when the verdict says nothing of the entry pipe", () => {
     expect(readingsOfValidated([ECHO_BUNDLE], undefined)?.mainPipe).toBe("probe.echo");
+  });
+
+  it("reads from no entry pipe when the verdict states there is none, with the package's warning", () => {
+    // The bundle declares main_pipe = "echo", which a stated null must not bring back.
+    const readings = readingsOfValidated([ECHO_BUNDLE], null);
+
+    expect(readings).toEqual(defaultReadings({ bundles: [ECHO_BUNDLE], mainPipe: null }));
+    expect(readings?.mainPipe).toBeNull();
+    expect(readings?.sites).toEqual({});
+    expect(readings?.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: "warning", code: "missing-main-pipe" }),
+    );
   });
 
   it("gives none for an echo that is absent, empty or not a list of texts", () => {
@@ -189,6 +218,20 @@ function chain(steps: number): string {
   for (let index = 0; index < steps; index++) {
     text += `[pipe.s${index}]\ntype = "PipeLLM"\ndescription = "d"\ninputs = { x${index} = "X" }\noutput = "X"\nprompt = "@x${index}"\n\n`;
   }
+  return text;
+}
+
+/**
+ * A method whose every level runs the level below it twice: `depth` pipes of
+ * text, and a tree of sites twice as large at each level, which an unbounded
+ * walk would take exponential time and space to read.
+ */
+function fanOut(depth: number): string {
+  let text = `domain = "fan"\nmain_pipe = "l0"\n\n[concept]\nX = "x"\n\n`;
+  for (let level = 0; level < depth; level++) {
+    text += `[pipe.l${level}]\ntype = "PipeSequence"\ndescription = "d"\ninputs = { x = "X" }\noutput = "X"\nsteps = [\n  { pipe = "l${level + 1}", result = "x" },\n  { pipe = "l${level + 1}", result = "x" },\n]\n\n`;
+  }
+  text += `[pipe.l${depth}]\ntype = "PipeLLM"\ndescription = "d"\ninputs = { x = "X" }\noutput = "X"\nprompt = "@x"\n`;
   return text;
 }
 
@@ -229,8 +272,35 @@ describe("boundReadings", () => {
     expect(methodReadingsSchema.safeParse(bounded.readings).success).toBe(true);
   });
 
-  it("gives none when even the compact form is past the cap, with its size", () => {
-    const bounded = boundReadings(readingsOfTree([file("chain.mthds", chain(120))])!);
+  it("past the cap again, leaves out the thread and each pipe's sites too, keeping readings-truncated", () => {
+    // 2^40 sites unbounded; the package stops at its cap, quickly.
+    const started = performance.now();
+    const readings = readingsOfTree([file("fan.mthds", fanOut(40))])!;
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(Object.keys(readings.sites)).toHaveLength(READINGS_MAX_SITES);
+    const { sites: _sites, values: _values, ...firstForm } = readings;
+    expect(bytesOf(firstForm)).toBeGreaterThan(READINGS_CAP);
+
+    const bounded = boundReadings(readings);
+
+    expect(bounded.outcome).toBe("compacted");
+    if (bounded.outcome === "omitted") return;
+    expect(bounded.readings).not.toHaveProperty("sites");
+    expect(bounded.readings).not.toHaveProperty("values");
+    expect(bounded.readings).not.toHaveProperty("thread");
+    expect(bounded.readings.pipes["fan.l0"]).not.toHaveProperty("sites");
+    expect(bounded.readings.pipes["fan.l0"]).toMatchObject({ pipe: "fan.l0" });
+    expect(bounded.readings.inputs).toEqual(readings.inputs);
+    expect(bounded.readings.diagnostics.map((d) => d.code)).toEqual([
+      "readings-truncated",
+      READINGS_COMPACTED_CODE,
+    ]);
+    expect(bytesOf(bounded.readings)).toBeLessThanOrEqual(READINGS_CAP);
+    expect(methodReadingsSchema.safeParse(bounded.readings).success).toBe(true);
+  });
+
+  it("gives none when even the smaller compact form is past the cap, with its size", () => {
+    const bounded = boundReadings(readingsOfTree([file("chain.mthds", chain(400))])!);
 
     expect(bounded.outcome).toBe("omitted");
     if (bounded.outcome !== "omitted") return;

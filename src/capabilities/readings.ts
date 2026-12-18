@@ -1,6 +1,5 @@
 import { defaultReadings } from "mthds/readings";
-import type { MethodReadings, MthdsBundleText } from "mthds/readings";
-import { parse as parseToml } from "smol-toml";
+import type { MethodReadings, MethodSource, MthdsBundleText } from "mthds/readings";
 import { z } from "zod";
 
 /**
@@ -20,6 +19,12 @@ import { z } from "zod";
  * from that echo, from the entry pipe the verdict names; an invalid verdict
  * echoes nothing, so only a tree the caller sent, whose texts are its own,
  * is read then.
+ *
+ * The package bounds its own walk: a method that reuses pipes, whose tree of
+ * sites grows exponentially with its nesting, stops at `READINGS_MAX_SITES`
+ * sites or `READINGS_MAX_DEPTH` levels with a `readings-truncated` diagnostic,
+ * in time linear in what it kept. So the workshop puts no bound of its own on
+ * the computation; {@link READINGS_CAP} bounds only the answer's size.
  */
 
 /** The manifest whose `[package] main_pipe` names the pipe the readings start from. */
@@ -30,7 +35,7 @@ const MANIFEST_NAME = "METHODS.toml";
  * `MAIN_STUFF_CAP` (`run.ts`) puts on a run's output: the readings grow with
  * the tree of sites the main pipe runs, several times the size of the texts,
  * and they are model-facing content. Past it the answer carries the compact
- * form ({@link boundReadings}), and past it again none.
+ * forms ({@link boundReadings}), and past it again none.
  */
 export const READINGS_CAP = 32 * 1024;
 
@@ -83,7 +88,7 @@ const siteReadingsSchema = z.looseObject({
 
 const pipeReadingsSchema = z.looseObject({
   pipe: z.string(),
-  sites: z.array(z.string()),
+  sites: z.array(z.string()).optional(),
   stage: readingSchema.nullable(),
   task: readingSchema.nullable(),
   focus: readingSchema.nullable(),
@@ -125,12 +130,12 @@ export const methodReadingsSchema = z
       .record(z.string(), siteReadingsSchema)
       .optional()
       .describe(
-        "Each place in the tree of pipes the main pipe runs, by site path (domain.code, then step_<n>, branch_<n>, outcome_<key>, default, item): its stage, task, focus and stakes, the pipe run there and the values it reads and writes. Absent in the compact form, sent when the whole readings exceed 32 KiB; a readings-compacted diagnostic then says so.",
+        "Each place in the tree of pipes the main pipe runs, by site path (domain.code, then step_<n>, branch_<n>, outcome_<key>, default, item): its stage, task, focus and stakes, the pipe run there and the values it reads and writes. Absent in either compact form, sent when the whole readings exceed 32 KiB; a readings-compacted diagnostic then says what was left out.",
       ),
     pipes: z
       .record(z.string(), pipeReadingsSchema)
       .describe(
-        "Each pipe by domain.code: the reading all its sites share for each key, or null where they differ.",
+        "Each pipe by domain.code: its sites, and the reading all its sites share for each key, or null where they differ. Its sites are absent in the smaller compact form, as thread is.",
       ),
     inputs: z
       .array(inputReadingsSchema)
@@ -139,17 +144,20 @@ export const methodReadingsSchema = z
       .record(z.string(), valueReadingsSchema)
       .optional()
       .describe(
-        "Each value by address (input:<name>, <site path>:<name>), with its standing. Absent in the compact form, as sites is.",
+        "Each value by address (input:<name>, <site path>:<name>), with its standing. Absent in either compact form, as sites is.",
       ),
     thread: z
       .array(readingSchema)
-      .describe("The values on the subject's thread, each with the rule that puts it there."),
+      .optional()
+      .describe(
+        "The values on the subject's thread, each with the rule that puts it there. Absent in the smaller compact form, sent when the first still exceeds 32 KiB.",
+      ),
     diagnostics: z
       .array(readingsDiagnosticSchema)
       .describe("What could not be read; the readings cover the rest."),
   })
   .describe(
-    "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Read from the texts the verdict judged: on a valid verdict, the ones it echoes, from the entry pipe it names; on an invalid one, only for method_dir and files, the caller's own texts. Absent when no verdict was produced, on an invalid verdict of method_ref or method_id, and when even the compact form exceeds 32 KiB.",
+    "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Read from the texts the verdict judged: on a valid verdict, the ones it echoes, from the entry pipe it names; on an invalid one, only for method_dir and files, the caller's own texts; a stated null entry pipe reads from none. A readings-truncated diagnostic says the package stopped its walk at its own bound on sites or depth. Absent when no verdict was produced, on an invalid verdict of method_ref or method_id, and when even the smaller compact form exceeds 32 KiB.",
   );
 
 /** A readings object as the schema reads it, or `undefined` when it does not match. */
@@ -158,10 +166,7 @@ function checkedReadings(readings: MethodReadings): MethodReadings | undefined {
 }
 
 /** The package's readings computed over `source`, or `undefined` when it throws, which it should never do, or answers off the schema. */
-function computedReadings(source: {
-  bundles: MthdsBundleText[];
-  mainPipe?: string;
-}): MethodReadings | undefined {
+function computedReadings(source: MethodSource): MethodReadings | undefined {
   try {
     return checkedReadings(defaultReadings(source));
   } catch {
@@ -178,29 +183,11 @@ export interface ReadingsSourceFile {
 }
 
 /**
- * The `main_pipe` a manifest's `[package]` table names, if it names one. A
- * manifest that cannot be read names none, and the bundles' own `main_pipe`
- * applies, as the `mthds readings` command reads it.
- */
-function manifestMainPipe(text: string): string | undefined {
-  let raw: unknown;
-  try {
-    raw = parseToml(text);
-  } catch {
-    return undefined;
-  }
-  const table = (raw as Record<string, unknown>)["package"];
-  if (table === null || typeof table !== "object" || Array.isArray(table)) {
-    return undefined;
-  }
-  const mainPipe = (table as Record<string, unknown>)["main_pipe"];
-  return typeof mainPipe === "string" ? mainPipe : undefined;
-}
-
-/**
  * A method's readings from its tree: its `.mthds` files in tree path order,
- * read from the main pipe its root `METHODS.toml` names, else from the one its
- * bundles declare, as the `mthds readings` command reads a folder. `undefined`
+ * read from the main pipe its root `METHODS.toml` names, which the package
+ * resolves as a runner does (no entry, with a diagnostic, where a run would be
+ * refused), else from the one its bundles declare, as the `mthds readings`
+ * command reads a folder. `undefined`
  * when the tree holds no `.mthds` file, when the package throws, which it
  * should never do, or when its answer does not match the output schema: the
  * readings are presentation, and their absence never costs the verdict.
@@ -214,17 +201,21 @@ export function readingsOfTree(files: readonly ReadingsSourceFile[]): MethodRead
     return undefined;
   }
   const manifest = files.find((file) => file.treePath === MANIFEST_NAME);
-  const mainPipe =
-    manifest === undefined ? undefined : manifestMainPipe(decoder.decode(manifest.bytes));
-  return computedReadings(mainPipe === undefined ? { bundles } : { bundles, mainPipe });
+  return computedReadings(
+    manifest === undefined ? { bundles } : { bundles, manifest: decoder.decode(manifest.bytes) },
+  );
 }
 
 /**
  * A method's readings from a valid verdict's echo of the texts it validated,
- * `mthds_contents`, in tree path order, read from `mainPipe`, the entry pipe
- * the verdict names as `domain.code`, else from the one the bundles declare.
- * Nothing is read from the catalog or from disk, so the readings describe
- * exactly the content the verdict judged, whichever selector named it.
+ * `mthds_contents`, in tree path order, from the entry pipe the verdict names
+ * (`readingsEntryOf` in `validate.ts`): a `domain.code` it states is read from
+ * as given; `null`, a verdict stating that the method has no entry pipe, reads
+ * from none, every pipe then reading as the main pipe of a method of its own,
+ * with the package's `missing-main-pipe` warning; `undefined`, a runner
+ * predating the field, reads from the one the bundles declare. Nothing is read
+ * from the catalog or from disk, so the readings describe exactly the content
+ * the verdict judged, whichever selector named it.
  *
  * Each bundle is named by its tree path when the tree the caller sent is at
  * hand and its `.mthds` texts are the echo, text for text, so a diagnostic
@@ -234,7 +225,7 @@ export function readingsOfTree(files: readonly ReadingsSourceFile[]): MethodRead
  */
 export function readingsOfValidated(
   echo: unknown,
-  mainPipe: string | undefined,
+  mainPipe: string | null | undefined,
   tree?: readonly ReadingsSourceFile[],
 ): MethodReadings | undefined {
   if (!Array.isArray(echo) || echo.length === 0) {
@@ -280,13 +271,27 @@ function bundleNamesOf(
 
 // ── the bound ────────────────────────────────────────────────────────
 
+/** A pipe's readings without the list of its sites, which grows with the tree of sites. */
+type PipeReadingsWithoutSites = Omit<MethodReadings["pipes"][string], "sites">;
+
 /**
  * The readings an answer carries: the package's whole, or past
- * {@link READINGS_CAP} the compact form, which keeps every pipe's readings,
- * every input's role, the thread and the diagnostics, and leaves out `sites`
- * and `values`, the members that grow with the tree of sites.
+ * {@link READINGS_CAP} a compact form. The first compact form leaves out
+ * `sites` and `values`, the members that grow with the tree of sites, and
+ * keeps every pipe's readings, every input's role, the thread and the
+ * diagnostics. A method that reuses pipes has a tree of sites far larger than
+ * its texts, its thread and each pipe's list of sites growing with it, so
+ * past the cap again the second compact form also leaves out the thread and
+ * each pipe's `sites`, keeping each pipe's readings, each input's role and the
+ * diagnostics, a `readings-truncated` one among them when the package's walk
+ * stopped at its own bound.
  */
-export type AnsweredReadings = MethodReadings | Omit<MethodReadings, "sites" | "values">;
+export type AnsweredReadings =
+  | MethodReadings
+  | Omit<MethodReadings, "sites" | "values">
+  | (Omit<MethodReadings, "sites" | "values" | "thread" | "pipes"> & {
+      pipes: Record<string, PipeReadingsWithoutSites>;
+    });
 
 /** What {@link boundReadings} made of a method's readings. */
 export type BoundedReadings =
@@ -297,12 +302,22 @@ function serializedBytes(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).length;
 }
 
+/** The `readings-compacted` warning saying what a compact form left out, and why. */
+function compactedDiagnostic(leftOut: string, kept: string, whole: number) {
+  return {
+    severity: "warning" as const,
+    code: READINGS_COMPACTED_CODE,
+    message: `The readings' ${leftOut} were left out: the whole readings come to ${whole} bytes, over the ${READINGS_CAP}-byte bound on an answer. ${kept} remain.`,
+  };
+}
+
 /**
  * Hold a method's readings to {@link READINGS_CAP} serialized bytes: whole
- * when they fit; else the compact form, with a `readings-compacted` warning
- * among its diagnostics naming what was left out; else nothing, the compact
- * form's size reported so the answer's text can say why. The verdict they
- * ride is never touched.
+ * when they fit; else the first compact form, else the second, each with a
+ * `readings-compacted` warning among its diagnostics naming what was left
+ * out; else nothing, the second form's size reported so the answer's text can
+ * say why. The package's own diagnostics ride every form whole. The verdict
+ * they ride is never touched.
  */
 export function boundReadings(readings: MethodReadings): BoundedReadings {
   const whole = serializedBytes(readings);
@@ -314,15 +329,33 @@ export function boundReadings(readings: MethodReadings): BoundedReadings {
     ...kept,
     diagnostics: [
       ...readings.diagnostics,
-      {
-        severity: "warning",
-        code: READINGS_COMPACTED_CODE,
-        message: `The readings' sites and values were left out: the whole readings come to ${whole} bytes, over the ${READINGS_CAP}-byte bound on an answer. Each pipe's readings, each input's role and the thread remain.`,
-      },
+      compactedDiagnostic(
+        "sites and values",
+        "Each pipe's readings, each input's role and the thread",
+        whole,
+      ),
     ],
   };
-  const bytes = serializedBytes(compact);
+  if (serializedBytes(compact) <= READINGS_CAP) {
+    return { outcome: "compacted", readings: compact };
+  }
+  const { thread: _thread, pipes, ...rest } = kept;
+  const smaller: AnsweredReadings = {
+    ...rest,
+    pipes: Object.fromEntries(
+      Object.entries(pipes).map(([ref, { sites: _pipeSites, ...pipe }]) => [ref, pipe]),
+    ),
+    diagnostics: [
+      ...readings.diagnostics,
+      compactedDiagnostic(
+        "sites, values, thread and each pipe's list of sites",
+        "Each pipe's readings and each input's role",
+        whole,
+      ),
+    ],
+  };
+  const bytes = serializedBytes(smaller);
   return bytes <= READINGS_CAP
-    ? { outcome: "compacted", readings: compact }
+    ? { outcome: "compacted", readings: smaller }
     : { outcome: "omitted", bytes };
 }

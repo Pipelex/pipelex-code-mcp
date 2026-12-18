@@ -541,7 +541,8 @@ interface ValidatedRequest {
  * A produced verdict with the method's readings (`readings.ts`), always of the
  * texts the verdict judged. A valid verdict echoes them, `mthds_contents`,
  * whatever the selector, so its readings are read from the echo, from the
- * entry pipe it names: nothing is read back from the catalog, and a save or a
+ * entry pipe it names ({@link readingsEntryOf}, which reads a stated `null` as
+ * no entry pipe): nothing is read back from the catalog, and a save or a
  * publish landing after the verdict cannot slip another revision under it. A
  * tree's own texts stand in only when a runner predating the echo sent none.
  * An invalid verdict echoes nothing, so only a tree the caller sent, whose
@@ -562,7 +563,11 @@ function withReadings(
   }
   const readings =
     (report.is_valid
-      ? readingsOfValidated(report.mthds_contents, result.mainPipeRef, tree?.files)
+      ? readingsOfValidated(
+          report.mthds_contents,
+          readingsEntryOf(report as PipelexValidationReport),
+          tree?.files,
+        )
       : undefined) ?? (tree === undefined ? undefined : readingsOfTree(tree.files));
   if (readings === undefined) {
     return result;
@@ -571,7 +576,7 @@ function withReadings(
   if (bounded.outcome === "omitted") {
     return {
       ...result,
-      summary: `${result.summary}\n\n## Readings\n\nThe method's readings were left out: even without their sites and values they come to ${bounded.bytes} bytes, over the ${READINGS_CAP}-byte bound on an answer.`,
+      summary: `${result.summary}\n\n## Readings\n\nThe method's readings were left out: even in their smaller compact form, without sites, values, thread or each pipe's sites, they come to ${bounded.bytes} bytes, over the ${READINGS_CAP}-byte bound on an answer.`,
     };
   }
   return {
@@ -1131,6 +1136,27 @@ export function defaultPipeRefOf(report: PipelexValidationReport): string | unde
     return blueprintMainPipeRefOf(report.bundle_blueprint);
   }
   return typeof stated === "string" && stated.length > 0 ? stated : undefined;
+}
+
+/**
+ * The entry pipe a valid verdict's readings start from, as the `mthds`
+ * package's `MethodSource.mainPipe` takes it, which keeps the three arms of
+ * `default_pipe_ref` apart where {@link defaultPipeRefOf} folds two of them:
+ *
+ * - a non-empty string is the stated entry pipe, read from as given;
+ * - `null`, or any other value the field carries, is the server stating that
+ *   the method has **no** entry pipe, so the readings start from none, with the
+ *   package's `missing-main-pipe` warning, rather than from a `main_pipe` the
+ *   bundles declare that a selector-less run would not execute;
+ * - an **absent** field, a runner predating it, is `undefined`, and the
+ *   package reads from the `main_pipe` the bundles declare.
+ */
+export function readingsEntryOf(report: PipelexValidationReport): string | null | undefined {
+  const stated: unknown = report.default_pipe_ref;
+  if (stated === undefined) {
+    return undefined;
+  }
+  return typeof stated === "string" && stated.length > 0 ? stated : null;
 }
 
 /** A call that produced no verdict: its one problem, and the problem's summary. */

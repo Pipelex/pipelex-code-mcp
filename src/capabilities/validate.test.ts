@@ -17,7 +17,7 @@ import type {
   ValidateOptions,
 } from "@pipelex/sdk";
 
-import { defaultReadings } from "mthds/readings";
+import { READINGS_MAX_SITES, defaultReadings } from "mthds/readings";
 
 import { localMethodFileResolver } from "../files.js";
 import { GRAPH_PAGE_FILENAME, GRAPH_PAGE_MARK } from "./graph-page.js";
@@ -2246,7 +2246,8 @@ prompt = "Say: $topic"
         baseUrl: DEFAULT_API_URL,
         resolver: fakeMethodResolver({
           folder: {
-            "METHODS.toml": '[package]\nmain_pipe = "probe.other"\n',
+            "METHODS.toml":
+              '[package]\nmain_pipe = "other"\n\n[exports.probe]\npipes = ["other"]\n',
             "probe.mthds": BUNDLE.replace(
               'prompt = "Say: $topic"',
               'prompt = "Say: $topic"\n\n[pipe.other]\ntype = "PipeLLM"\ndescription = "Other"\ninputs = { note = "Text" }\noutput = "Text"\nprompt = "Note: $note"',
@@ -2338,6 +2339,87 @@ prompt = "Say: $topic"
     );
   });
 
+  it("reads from no entry pipe when the verdict states there is none, and from the bundles' when it says nothing", async () => {
+    const answer = (stated: Record<string, unknown>) =>
+      validateMthds(
+        { method_id: "mt_123@draft" },
+        {
+          baseUrl: DEFAULT_API_URL,
+          client: {
+            validate: async () => ({ ...validReport, mthds_contents: [BUNDLE], ...stated }),
+          },
+        },
+      );
+
+    // A stated null: no entry pipe, though the bundle declares main_pipe = "echo".
+    const none = (await answer({ default_pipe_ref: null })).structuredContent.readings;
+    expect(none).toEqual(defaultReadings({ bundles: [BUNDLE], mainPipe: null }));
+    expect(none?.mainPipe).toBeNull();
+    expect(none?.diagnostics).toContainEqual(
+      expect.objectContaining({ severity: "warning", code: "missing-main-pipe" }),
+    );
+
+    // An absent field, a runner predating it: the bundles' own main pipe.
+    expect(validReport).not.toHaveProperty("default_pipe_ref");
+    const unsaid = (await answer({})).structuredContent.readings;
+    expect(unsaid?.mainPipe).toBe("probe.echo");
+    expect(unsaid?.diagnostics.map((d) => d.code)).not.toContain("missing-main-pipe");
+  });
+
+  it("answers quickly with readings-truncated for a method whose reused pipes multiply its sites", async () => {
+    // Each of 40 levels runs the one below twice: 2^40 sites unbounded.
+    let fan = `domain = "fan"\nmain_pipe = "l0"\n\n[concept]\nX = "x"\n\n`;
+    for (let level = 0; level < 40; level++) {
+      fan += `[pipe.l${level}]\ntype = "PipeSequence"\ndescription = "d"\ninputs = { x = "X" }\noutput = "X"\nsteps = [\n  { pipe = "l${level + 1}", result = "x" },\n  { pipe = "l${level + 1}", result = "x" },\n]\n\n`;
+    }
+    fan += `[pipe.l40]\ntype = "PipeLLM"\ndescription = "d"\ninputs = { x = "X" }\noutput = "X"\nprompt = "@x"\n`;
+
+    const started = performance.now();
+    const result = await validateMthds(
+      { files: [{ content: fan, uri: "fan.mthds" }] },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: onTree(() => ({
+          ...validReport,
+          mthds_contents: [fan],
+          default_pipe_ref: "fan.l0",
+        })),
+      },
+    );
+    expect(performance.now() - started).toBeLessThan(2000);
+
+    const readings = result.structuredContent.readings;
+    expect(readings?.mainPipe).toBe("fan.l0");
+    const truncated = readings?.diagnostics.find((d) => d.code === "readings-truncated");
+    expect(truncated?.message).toContain(`${READINGS_MAX_SITES} sites`);
+    expect(readings?.diagnostics.map((d) => d.code)).toContain(READINGS_COMPACTED_CODE);
+    expect(new TextEncoder().encode(JSON.stringify(readings)).length).toBeLessThanOrEqual(
+      READINGS_CAP,
+    );
+    expect(result.structuredContent.is_valid).toBe(true);
+  });
+
+  it("never relays a bundle's source text through a TOML parse diagnostic", async () => {
+    const marker = "SOURCE-LINE-MARKER-7f3a";
+    const broken = `domain = "leak"\n\n[pipe.leak]\ndescription = "${marker}" = [unclosed\n`;
+    const result = await validateMthds(
+      {
+        files: [
+          { content: broken, uri: "broken.mthds" },
+          { content: BUNDLE, uri: "probe.mthds" },
+        ],
+      },
+      { baseUrl: DEFAULT_API_URL, client: onTree(() => invalidReport) },
+    );
+
+    const readings = result.structuredContent.readings;
+    expect(readings?.diagnostics).toContainEqual(
+      expect.objectContaining({ code: "toml-parse-error" }),
+    );
+    expect(JSON.stringify(readings)).not.toContain(marker);
+    expect(JSON.stringify(toolResult(result))).not.toContain(marker);
+  });
+
   it("carries none on an invalid verdict of an id or an address, which echoes no text", async () => {
     for (const selector of [
       { method_id: "mt_123@draft" },
@@ -2394,7 +2476,7 @@ prompt = "Say: $topic"
         client: {
           validate: async () => ({
             ...validReport,
-            mthds_contents: [chainBundle(120)],
+            mthds_contents: [chainBundle(400)],
             default_pipe_ref: "chain.main",
           }),
         },
