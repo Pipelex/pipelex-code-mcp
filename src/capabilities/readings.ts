@@ -1,19 +1,7 @@
-import { promises as fs } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-
-import type {
-  MethodDetail,
-  MethodVersion,
-  PublicMethodDetail,
-  SavedMethodFile,
-} from "@pipelex/sdk";
 import { defaultReadings } from "mthds/readings";
 import type { MethodReadings, MthdsBundleText } from "mthds/readings";
 import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
-
-import type { MethodVersionReport } from "./method-versions.js";
 
 /**
  * A method's default readings, as `mthds_validate` answers them: what each
@@ -24,26 +12,30 @@ import type { MethodVersionReport } from "./method-versions.js";
  * `defaultReadings` over the method's `.mthds` texts, relayed in the package's
  * own shape, so that every consumer, the hosted console's
  * `pipelex_draft_validate` included, carries the same object under the same
- * neutral name, `readings`. They are presentation, never validity: they ride
- * every produced verdict, valid or invalid, and never change it.
+ * neutral name, `readings`. They are presentation, never validity: they never
+ * change the verdict they ride.
+ *
+ * The texts are always the ones the verdict judged. A valid verdict echoes
+ * them (`mthds_contents`), whatever the selector, so the readings are read
+ * from that echo, from the entry pipe the verdict names; an invalid verdict
+ * echoes nothing, so only a tree the caller sent, whose texts are its own,
+ * is read then.
  */
 
 /** The manifest whose `[package] main_pipe` names the pipe the readings start from. */
 const MANIFEST_NAME = "METHODS.toml";
 
 /**
- * The most bytes of `.mthds` text and manifest a saved method's readings are
- * read from. A method's texts are a few kilobytes; past this the readings are
- * left out rather than paid for with a download the verdict does not need.
+ * The most bytes of serialized readings an answer carries whole, the bound
+ * `MAIN_STUFF_CAP` (`run.ts`) puts on a run's output: the readings grow with
+ * the tree of sites the main pipe runs, several times the size of the texts,
+ * and they are model-facing content. Past it the answer carries the compact
+ * form ({@link boundReadings}), and past it again none.
  */
-export const READINGS_SOURCE_MAX_BYTES = 1024 * 1024;
+export const READINGS_CAP = 32 * 1024;
 
-/**
- * How long a validation by id waits for the saved method's texts before it
- * answers without readings. The verdict is already in hand by then, so the
- * readings never hold it back for longer than this.
- */
-export const READINGS_FETCH_TIMEOUT_MS = 10_000;
+/** The diagnostic code a compact form carries, saying what was left out. */
+export const READINGS_COMPACTED_CODE = "readings-compacted";
 
 // ── the output schema ────────────────────────────────────────────────
 
@@ -131,8 +123,9 @@ export const methodReadingsSchema = z
       .describe("The main pipe they start from, as domain.code; null when none was found."),
     sites: z
       .record(z.string(), siteReadingsSchema)
+      .optional()
       .describe(
-        "Each place in the tree of pipes the main pipe runs, by site path (domain.code, then step_<n>, branch_<n>, outcome_<key>, default, item): its stage, task, focus and stakes, the pipe run there and the values it reads and writes.",
+        "Each place in the tree of pipes the main pipe runs, by site path (domain.code, then step_<n>, branch_<n>, outcome_<key>, default, item): its stage, task, focus and stakes, the pipe run there and the values it reads and writes. Absent in the compact form, sent when the whole readings exceed 32 KiB; a readings-compacted diagnostic then says so.",
       ),
     pipes: z
       .record(z.string(), pipeReadingsSchema)
@@ -144,7 +137,10 @@ export const methodReadingsSchema = z
       .describe("Each method input, in the main pipe's order, with its role."),
     values: z
       .record(z.string(), valueReadingsSchema)
-      .describe("Each value by address (input:<name>, <site path>:<name>), with its standing."),
+      .optional()
+      .describe(
+        "Each value by address (input:<name>, <site path>:<name>), with its standing. Absent in the compact form, as sites is.",
+      ),
     thread: z
       .array(readingSchema)
       .describe("The values on the subject's thread, each with the rule that puts it there."),
@@ -153,12 +149,24 @@ export const methodReadingsSchema = z
       .describe("What could not be read; the readings cover the rest."),
   })
   .describe(
-    "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Present on a valid or an invalid verdict; absent when no verdict was produced, for a method_ref, whose texts only the server reads, and when a saved method's texts could not be read.",
+    "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Read from the texts the verdict judged: on a valid verdict, the ones it echoes, from the entry pipe it names; on an invalid one, only for method_dir and files, the caller's own texts. Absent when no verdict was produced, on an invalid verdict of method_ref or method_id, and when even the compact form exceeds 32 KiB.",
   );
 
 /** A readings object as the schema reads it, or `undefined` when it does not match. */
 function checkedReadings(readings: MethodReadings): MethodReadings | undefined {
   return methodReadingsSchema.safeParse(readings).success ? readings : undefined;
+}
+
+/** The package's readings computed over `source`, or `undefined` when it throws, which it should never do, or answers off the schema. */
+function computedReadings(source: {
+  bundles: MthdsBundleText[];
+  mainPipe?: string;
+}): MethodReadings | undefined {
+  try {
+    return checkedReadings(defaultReadings(source));
+  } catch {
+    return undefined;
+  }
 }
 
 // ── from the texts ───────────────────────────────────────────────────
@@ -208,126 +216,113 @@ export function readingsOfTree(files: readonly ReadingsSourceFile[]): MethodRead
   const manifest = files.find((file) => file.treePath === MANIFEST_NAME);
   const mainPipe =
     manifest === undefined ? undefined : manifestMainPipe(decoder.decode(manifest.bytes));
-  try {
-    return checkedReadings(
-      defaultReadings(mainPipe === undefined ? { bundles } : { bundles, mainPipe }),
-    );
-  } catch {
-    return undefined;
-  }
-}
-
-// ── a saved method's texts ───────────────────────────────────────────
-
-/**
- * The catalog reads a validation by id needs to read the saved method's
- * texts: the SDK's own. Optional, so a client that cannot read the catalog,
- * such as a test's fake, answers without readings and sends nothing more.
- */
-export interface StoredMethodReader {
-  getMethod?(methodId: string): Promise<MethodDetail | PublicMethodDetail>;
-  getMethodVersion?(methodId: string, version: number): Promise<MethodVersion>;
-  writeMethodTree?(
-    files: readonly SavedMethodFile[],
-    options: { destination: string },
-  ): Promise<void>;
-}
-
-/** Whether `getMethod` answered the caller's own method, with its draft, rather than another organization's public one. */
-function isOwnMethod(method: MethodDetail | PublicMethodDetail): method is MethodDetail {
-  const token = (method as { updated_at?: unknown }).updated_at;
-  return typeof token === "string" && token !== "";
+  return computedReadings(mainPipe === undefined ? { bundles } : { bundles, mainPipe });
 }
 
 /**
- * The listing of the content a validation by id read, as `reads` says which:
- * a version's tree, the draft's, or for `"latest"` the latest published
- * version's, which another organization's public method lists as its own
- * files. `undefined` when the content read is not known, or names nothing the
- * catalog lists, such as the draft of another organization's method.
+ * A method's readings from a valid verdict's echo of the texts it validated,
+ * `mthds_contents`, in tree path order, read from `mainPipe`, the entry pipe
+ * the verdict names as `domain.code`, else from the one the bundles declare.
+ * Nothing is read from the catalog or from disk, so the readings describe
+ * exactly the content the verdict judged, whichever selector named it.
+ *
+ * Each bundle is named by its tree path when the tree the caller sent is at
+ * hand and its `.mthds` texts are the echo, text for text, so a diagnostic
+ * names the file; otherwise by its place in the echo. `undefined` when the
+ * echo is absent, empty or not a list of texts, which a verdict from a runner
+ * predating it sends, and whenever {@link readingsOfTree} gives none.
  */
-async function listingOf(
-  reader: Required<StoredMethodReader>,
-  methodId: string,
-  reads: MethodVersionReport | undefined,
-): Promise<readonly SavedMethodFile[] | undefined> {
-  if (reads === undefined) {
+export function readingsOfValidated(
+  echo: unknown,
+  mainPipe: string | undefined,
+  tree?: readonly ReadingsSourceFile[],
+): MethodReadings | undefined {
+  if (!Array.isArray(echo) || echo.length === 0) {
     return undefined;
   }
-  if (typeof reads === "number") {
-    return (await reader.getMethodVersion(methodId, reads)).files;
+  const texts: string[] = [];
+  for (const text of echo as unknown[]) {
+    if (typeof text !== "string") {
+      return undefined;
+    }
+    texts.push(text);
   }
-  const method = await reader.getMethod(methodId);
-  if (!isOwnMethod(method)) {
-    return reads === "latest" ? method.files : undefined;
-  }
-  if (reads === "draft") {
-    return method.files;
-  }
-  return method.latest_version === null
-    ? undefined
-    : (await reader.getMethodVersion(methodId, method.latest_version)).files;
-}
-
-/**
- * A saved method's readings, from the content a validation by id read: its
- * `.mthds` files and its manifest, downloaded through the SDK into a
- * directory of this process's own, which is removed whatever happens, and
- * read back. Best effort and bounded: any failure, a listing past
- * {@link READINGS_SOURCE_MAX_BYTES}, or an answer slower than
- * {@link READINGS_FETCH_TIMEOUT_MS} leaves the readings out. A draft is read
- * as it stands when it is read, which a save landing since the validation may
- * have moved.
- */
-export async function readingsOfStoredMethod(
-  reader: StoredMethodReader,
-  methodId: string,
-  reads: MethodVersionReport | undefined,
-  timeoutMs = READINGS_FETCH_TIMEOUT_MS,
-): Promise<MethodReadings | undefined> {
-  if (
-    reader.getMethod === undefined ||
-    reader.getMethodVersion === undefined ||
-    reader.writeMethodTree === undefined
-  ) {
-    return undefined;
-  }
-  const full = reader as Required<StoredMethodReader>;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), timeoutMs);
+  const names = bundleNamesOf(texts, tree);
+  const bundles: MthdsBundleText[] = texts.map((content, index) => {
+    const name = names?.[index];
+    return name === undefined ? content : { name, content };
   });
-  const read = (async () => {
-    const listing = await listingOf(full, methodId, reads);
-    if (listing === undefined) {
-      return undefined;
-    }
-    const texts = listing.filter(
-      (file) => file.path.endsWith(".mthds") || file.path === MANIFEST_NAME,
-    );
-    const size = texts.reduce((sum, file) => sum + file.size, 0);
-    if (texts.length === 0 || size > READINGS_SOURCE_MAX_BYTES) {
-      return undefined;
-    }
-    const staging = await fs.mkdtemp(path.join(os.tmpdir(), "pipelex-code-mcp-readings-"));
-    try {
-      const destination = path.join(staging, "tree");
-      await full.writeMethodTree(texts, { destination });
-      const files: ReadingsSourceFile[] = [];
-      for (const file of texts) {
-        files.push({
-          treePath: file.path,
-          bytes: await fs.readFile(path.join(destination, ...file.path.split("/"))),
-        });
-      }
-      return readingsOfTree(files);
-    } finally {
-      await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-    }
-  })().catch(() => undefined);
-  try {
-    return await Promise.race([read, deadline]);
-  } finally {
-    clearTimeout(timer);
+  return computedReadings(mainPipe === undefined ? { bundles } : { bundles, mainPipe });
+}
+
+/** The tree paths of `tree`'s `.mthds` files when their texts are `texts`, in order; `undefined` otherwise. */
+function bundleNamesOf(
+  texts: readonly string[],
+  tree: readonly ReadingsSourceFile[] | undefined,
+): string[] | undefined {
+  if (tree === undefined) {
+    return undefined;
   }
+  const decoder = new TextDecoder();
+  const bundles = tree.filter((file) => file.treePath.endsWith(".mthds"));
+  if (bundles.length !== texts.length) {
+    return undefined;
+  }
+  const names: string[] = [];
+  for (const [index, bundle] of bundles.entries()) {
+    if (decoder.decode(bundle.bytes) !== texts[index]) {
+      return undefined;
+    }
+    names.push(bundle.treePath);
+  }
+  return names;
+}
+
+// ── the bound ────────────────────────────────────────────────────────
+
+/**
+ * The readings an answer carries: the package's whole, or past
+ * {@link READINGS_CAP} the compact form, which keeps every pipe's readings,
+ * every input's role, the thread and the diagnostics, and leaves out `sites`
+ * and `values`, the members that grow with the tree of sites.
+ */
+export type AnsweredReadings = MethodReadings | Omit<MethodReadings, "sites" | "values">;
+
+/** What {@link boundReadings} made of a method's readings. */
+export type BoundedReadings =
+  | { readonly outcome: "whole" | "compacted"; readonly readings: AnsweredReadings }
+  | { readonly outcome: "omitted"; readonly bytes: number };
+
+function serializedBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
+
+/**
+ * Hold a method's readings to {@link READINGS_CAP} serialized bytes: whole
+ * when they fit; else the compact form, with a `readings-compacted` warning
+ * among its diagnostics naming what was left out; else nothing, the compact
+ * form's size reported so the answer's text can say why. The verdict they
+ * ride is never touched.
+ */
+export function boundReadings(readings: MethodReadings): BoundedReadings {
+  const whole = serializedBytes(readings);
+  if (whole <= READINGS_CAP) {
+    return { outcome: "whole", readings };
+  }
+  const { sites: _sites, values: _values, ...kept } = readings;
+  const compact: AnsweredReadings = {
+    ...kept,
+    diagnostics: [
+      ...readings.diagnostics,
+      {
+        severity: "warning",
+        code: READINGS_COMPACTED_CODE,
+        message: `The readings' sites and values were left out: the whole readings come to ${whole} bytes, over the ${READINGS_CAP}-byte bound on an answer. Each pipe's readings, each input's role and the thread remain.`,
+      },
+    ],
+  };
+  const bytes = serializedBytes(compact);
+  return bytes <= READINGS_CAP
+    ? { outcome: "compacted", readings: compact }
+    : { outcome: "omitted", bytes };
 }

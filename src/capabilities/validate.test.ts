@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiResponseError, ApiUnreachableError, RequestArgumentError } from "@pipelex/sdk";
 import type {
   InputForm,
-  MethodDetail,
   MethodTreeSource,
   OutputForm,
   PipeIOContracts,
@@ -23,6 +22,7 @@ import { defaultReadings } from "mthds/readings";
 import { localMethodFileResolver } from "../files.js";
 import { GRAPH_PAGE_FILENAME, GRAPH_PAGE_MARK } from "./graph-page.js";
 import { fakeMethodResolver } from "./method-tree-fixtures.js";
+import { READINGS_CAP, READINGS_COMPACTED_CODE } from "./readings.js";
 import { DEFAULT_API_URL, problemOf, SECRET_REASON } from "./shared.js";
 import type { FileResolver } from "./shared.js";
 import { imageFieldPaths, toolResult, validateMthds, validationResult } from "./validate.js";
@@ -2275,61 +2275,154 @@ prompt = "Say: $topic"
     expect(result.structuredContent).not.toHaveProperty("readings");
   });
 
-  it("carries none for a method_ref, whose texts the runner alone fetches", async () => {
-    const result = await validateMthds(
+  it("reads a valid verdict's echo of the texts it judged, whatever the selector, and nothing from the catalog", async () => {
+    // The fake can only validate: a read of the catalog would throw, so the
+    // readings come from the verdict's echo alone, the very texts it judged,
+    // never from a draft a save may have moved since.
+    for (const selector of [
+      { method_id: "mt_123@draft" },
+      { method_id: "mt_123" },
       { method_ref: "github.com/Pipelex/methods/documents@v0.1.0" },
-      {
+    ]) {
+      const result = await validateMthds(selector, {
         baseUrl: DEFAULT_API_URL,
         client: {
-          validate: async () => validReport,
-          getMethod: () => Promise.reject(new Error("no catalog read for an address")),
+          validate: async () => ({
+            ...validReport,
+            mthds_contents: [BUNDLE],
+            default_pipe_ref: "probe.echo",
+          }),
         },
+      });
+
+      expect(result.structuredContent.status).toBe("ok");
+      expect(result.structuredContent.readings).toEqual(
+        defaultReadings({ bundles: [BUNDLE], mainPipe: "probe.echo" }),
+      );
+    }
+  });
+
+  it("reads from the entry pipe the verdict names, in its domain", async () => {
+    // Two domains each declare `main`; the manifest's bare code cannot tell
+    // which, and the verdict's qualified entry pipe can.
+    const alpha = BUNDLE.replace('domain = "probe"', 'domain = "alpha"').replaceAll("echo", "main");
+    const beta = BUNDLE.replace('domain = "probe"', 'domain = "beta"').replaceAll("echo", "main");
+    const result = await validateMthds(
+      { method_dir: "methods/pair", graph_page: false },
+      {
+        baseUrl: DEFAULT_API_URL,
+        resolver: fakeMethodResolver({
+          folder: {
+            "METHODS.toml": '[package]\nmain_pipe = "main"\n',
+            "alpha.mthds": alpha,
+            "beta.mthds": beta,
+          },
+        }),
+        client: onTree(() => ({
+          ...validReport,
+          mthds_contents: [alpha, beta],
+          default_pipe_ref: "beta.main",
+        })),
       },
     );
 
-    expect(result.structuredContent.status).toBe("ok");
-    expect(result.structuredContent).not.toHaveProperty("readings");
+    expect(result.structuredContent.readings?.mainPipe).toBe("beta.main");
+    expect(result.structuredContent.readings).toEqual(
+      defaultReadings({
+        bundles: [
+          { name: "alpha.mthds", content: alpha },
+          { name: "beta.mthds", content: beta },
+        ],
+        mainPipe: "beta.main",
+      }),
+    );
   });
 
-  it("reads a saved method's texts from the catalog, the content the selector names", async () => {
-    const asked: string[] = [];
+  it("carries none on an invalid verdict of an id or an address, which echoes no text", async () => {
+    for (const selector of [
+      { method_id: "mt_123@draft" },
+      { method_id: "mt_123" },
+      { method_id: "mt_123@2" },
+      { method_ref: "github.com/Pipelex/methods/documents@v0.1.0" },
+    ]) {
+      const result = await validateMthds(selector, {
+        baseUrl: DEFAULT_API_URL,
+        client: { validate: async () => invalidReport },
+      });
+
+      expect(result.structuredContent.is_valid).toBe(false);
+      expect(result.structuredContent).not.toHaveProperty("readings");
+    }
+  });
+
+  it("past the cap, carries the compact form, the verdict untouched", async () => {
+    const big = chainBundle(40);
     const result = await validateMthds(
       { method_id: "mt_123@draft" },
       {
         baseUrl: DEFAULT_API_URL,
         client: {
-          validate: async () => validReport,
-          async getMethod(methodId) {
-            asked.push(`getMethod ${methodId}`);
-            return {
-              method_id: methodId,
-              updated_at: "2026-12-17T10:00:00Z",
-              latest_version: null,
-              files: [
-                {
-                  path: "probe.mthds",
-                  sha256: "0".repeat(64),
-                  size: BUNDLE.length,
-                  url: "https://storage.invalid/probe.mthds",
-                  expires_at: "2026-12-18T00:15:00Z",
-                },
-              ],
-            } as unknown as MethodDetail;
-          },
-          getMethodVersion: () => Promise.reject(new Error("the draft has no version")),
-          async writeMethodTree(files, { destination }) {
-            await fs.mkdir(destination, { recursive: true });
-            for (const file of files) await fs.writeFile(path.join(destination, file.path), BUNDLE);
-          },
+          validate: async () => ({
+            ...validReport,
+            mthds_contents: [big],
+            default_pipe_ref: "chain.main",
+          }),
         },
       },
     );
 
-    expect(asked).toEqual(["getMethod mt_123"]);
-    expect(result.structuredContent.method_version).toBe("draft");
-    expect(result.structuredContent.readings).toEqual(expected);
+    const readings = result.structuredContent.readings;
+    expect(readings).toBeDefined();
+    expect(readings).not.toHaveProperty("sites");
+    expect(readings).not.toHaveProperty("values");
+    expect(readings?.pipes).toHaveProperty("chain.s39");
+    expect(readings?.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
+      READINGS_COMPACTED_CODE,
+    );
+    expect(new TextEncoder().encode(JSON.stringify(readings)).length).toBeLessThanOrEqual(
+      READINGS_CAP,
+    );
+    expect(result.structuredContent.is_valid).toBe(true);
+    expect(result.summary).not.toContain("## Readings");
+  });
+
+  it("leaves them out when even the compact form is past the cap, and says so in the text", async () => {
+    const result = await validateMthds(
+      { method_id: "mt_123@draft" },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: {
+          validate: async () => ({
+            ...validReport,
+            mthds_contents: [chainBundle(120)],
+            default_pipe_ref: "chain.main",
+          }),
+        },
+      },
+    );
+
+    expect(result.structuredContent).not.toHaveProperty("readings");
+    expect(result.structuredContent.is_valid).toBe(true);
+    expect(result.summary).toMatch(
+      new RegExp(
+        `## Readings\\n\\nThe method's readings were left out: .* over the ${READINGS_CAP}-byte bound`,
+      ),
+    );
   });
 });
+
+/** A sequence of `steps` LLM steps, each reading the value the one before wrote. */
+function chainBundle(steps: number): string {
+  let text = `domain = "chain"\nmain_pipe = "main"\n\n[concept]\nX = "x"\n\n[pipe.main]\ntype = "PipeSequence"\ndescription = "d"\ninputs = { x0 = "X" }\noutput = "X"\nsteps = [\n`;
+  for (let index = 0; index < steps; index++) {
+    text += `  { pipe = "s${index}", result = "x${index + 1}" },\n`;
+  }
+  text += "]\n\n";
+  for (let index = 0; index < steps; index++) {
+    text += `[pipe.s${index}]\ntype = "PipeLLM"\ndescription = "d"\ninputs = { x${index} = "X" }\noutput = "X"\nprompt = "@x${index}"\n\n`;
+  }
+  return text;
+}
 
 describe("the method graph page", () => {
   const tempDirs: string[] = [];

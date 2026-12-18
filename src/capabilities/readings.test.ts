@@ -1,23 +1,15 @@
-import { promises as fs } from "node:fs";
-import path from "node:path";
-
 import { describe, expect, it } from "vitest";
 
-import type {
-  MethodDetail,
-  MethodVersion,
-  PublicMethodDetail,
-  SavedMethodFile,
-} from "@pipelex/sdk";
 import { defaultReadings } from "mthds/readings";
 
 import {
-  READINGS_SOURCE_MAX_BYTES,
+  READINGS_CAP,
+  READINGS_COMPACTED_CODE,
+  boundReadings,
   methodReadingsSchema,
-  readingsOfStoredMethod,
   readingsOfTree,
+  readingsOfValidated,
 } from "./readings.js";
-import type { StoredMethodReader } from "./readings.js";
 
 const encoder = new TextEncoder();
 
@@ -144,149 +136,104 @@ describe("readingsOfTree", () => {
   });
 });
 
-// ── a saved method ───────────────────────────────────────────────────
+// ── a valid verdict's echo ───────────────────────────────────────────
 
-/** A listing entry for one file, its link unused by the fake writer. */
-function listed(treePath: string, text: string): SavedMethodFile {
-  return {
-    path: treePath,
-    sha256: "0".repeat(64),
-    size: encoder.encode(text).length,
-    url: `https://storage.invalid/${treePath}`,
-    expires_at: "2026-12-18T00:15:00Z",
-  };
+describe("readingsOfValidated", () => {
+  it("reads the texts the verdict echoes, from the entry pipe it names", () => {
+    const readings = readingsOfValidated([TWO_PIPES_BUNDLE], "pair.second");
+
+    expect(readings).toEqual(
+      defaultReadings({ bundles: [TWO_PIPES_BUNDLE], mainPipe: "pair.second" }),
+    );
+    expect(readings?.mainPipe).toBe("pair.second");
+  });
+
+  it("names each bundle by its tree path when the tree sent holds exactly the echoed texts", () => {
+    const tree = [file("METHODS.toml", "[package]\n"), file("probe.mthds", ECHO_BUNDLE)];
+
+    expect(readingsOfValidated([ECHO_BUNDLE], "probe.echo", tree)).toEqual(
+      defaultReadings({
+        bundles: [{ name: "probe.mthds", content: ECHO_BUNDLE }],
+        mainPipe: "probe.echo",
+      }),
+    );
+  });
+
+  it("reads the echo, not the tree, when the two differ", () => {
+    const tree = [file("pair.mthds", TWO_PIPES_BUNDLE)];
+
+    expect(readingsOfValidated([ECHO_BUNDLE], "probe.echo", tree)?.mainPipe).toBe("probe.echo");
+  });
+
+  it("reads the bundles' own main pipe when the verdict names no entry pipe", () => {
+    expect(readingsOfValidated([ECHO_BUNDLE], undefined)?.mainPipe).toBe("probe.echo");
+  });
+
+  it("gives none for an echo that is absent, empty or not a list of texts", () => {
+    expect(readingsOfValidated(undefined, "probe.echo")).toBeUndefined();
+    expect(readingsOfValidated([], "probe.echo")).toBeUndefined();
+    expect(readingsOfValidated([ECHO_BUNDLE, 7], "probe.echo")).toBeUndefined();
+    expect(readingsOfValidated("probe", "probe.echo")).toBeUndefined();
+  });
+});
+
+// ── the bound ────────────────────────────────────────────────────────
+
+/** A sequence of `steps` LLM steps, each reading the value the one before wrote. */
+function chain(steps: number): string {
+  let text = `domain = "chain"\nmain_pipe = "main"\n\n[concept]\nX = "x"\n\n[pipe.main]\ntype = "PipeSequence"\ndescription = "d"\ninputs = { x0 = "X" }\noutput = "X"\nsteps = [\n`;
+  for (let index = 0; index < steps; index++) {
+    text += `  { pipe = "s${index}", result = "x${index + 1}" },\n`;
+  }
+  text += "]\n\n";
+  for (let index = 0; index < steps; index++) {
+    text += `[pipe.s${index}]\ntype = "PipeLLM"\ndescription = "d"\ninputs = { x${index} = "X" }\noutput = "X"\nprompt = "@x${index}"\n\n`;
+  }
+  return text;
 }
 
-/**
- * A fake catalog over a draft and published versions, each a tree of texts,
- * whose writer writes the listed files' texts where the SDK would, and records
- * what it was asked to download.
- */
-function fakeCatalog(options: {
-  draft?: Record<string, string>;
-  versions?: Record<number, Record<string, string>>;
-  public?: boolean;
-  delayMs?: number;
-}): StoredMethodReader & { downloaded: string[][] } {
-  const texts = new Map<string, string>();
-  const listing = (tree: Record<string, string>): SavedMethodFile[] =>
-    Object.entries(tree).map(([treePath, text]) => {
-      texts.set(`https://storage.invalid/${treePath}`, text);
-      return listed(treePath, text);
+function bytesOf(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
+
+describe("boundReadings", () => {
+  it("keeps readings within the cap whole", () => {
+    const readings = readingsOfTree([file("probe.mthds", ECHO_BUNDLE)])!;
+
+    expect(boundReadings(readings)).toEqual({ outcome: "whole", readings });
+  });
+
+  it("past the cap, leaves out sites and values and says so in a diagnostic", () => {
+    const readings = readingsOfTree([file("chain.mthds", chain(40))])!;
+    expect(bytesOf(readings)).toBeGreaterThan(READINGS_CAP);
+
+    const bounded = boundReadings(readings);
+
+    expect(bounded.outcome).toBe("compacted");
+    if (bounded.outcome === "omitted") return;
+    expect(bounded.readings).not.toHaveProperty("sites");
+    expect(bounded.readings).not.toHaveProperty("values");
+    expect(bounded.readings).toMatchObject({
+      standardVersion: readings.standardVersion,
+      mainPipe: "chain.main",
+      inputs: readings.inputs,
+      pipes: readings.pipes,
+      thread: readings.thread,
     });
-  const versions = options.versions ?? {};
-  const numbers = Object.keys(versions).map(Number);
-  const latest = numbers.length === 0 ? null : Math.max(...numbers);
-  const downloaded: string[][] = [];
-  return {
-    downloaded,
-    async getMethod(methodId: string) {
-      if (options.public === true) {
-        return {
-          method_id: methodId,
-          org_id: "org_other",
-          name: "Theirs",
-          description: null,
-          categories: [],
-          files: listing(latest === null ? {} : versions[latest]!),
-        } as unknown as PublicMethodDetail;
-      }
-      return {
-        method_id: methodId,
-        updated_at: "2026-12-17T10:00:00Z",
-        latest_version: latest,
-        files: listing(options.draft ?? {}),
-      } as unknown as MethodDetail;
-    },
-    async getMethodVersion(methodId: string, version: number) {
-      const tree = versions[version];
-      if (tree === undefined) throw new Error(`no version ${version}`);
-      return { method_id: methodId, version, files: listing(tree) } as unknown as MethodVersion;
-    },
-    async writeMethodTree(files, { destination }) {
-      if (options.delayMs !== undefined) {
-        await new Promise((resolve) => setTimeout(resolve, options.delayMs));
-      }
-      downloaded.push(files.map((entry) => entry.path));
-      for (const entry of files) {
-        const target = path.join(destination, ...entry.path.split("/"));
-        await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.writeFile(target, texts.get(entry.url) ?? "");
-      }
-    },
-  };
-}
-
-const DRAFT = { "probe.mthds": ECHO_BUNDLE, "notes/readme.md": "# Notes" };
-const VERSION_2 = {
-  "METHODS.toml": '[package]\nmain_pipe = "pair.first"\n',
-  "pair.mthds": TWO_PIPES_BUNDLE,
-};
-
-describe("readingsOfStoredMethod", () => {
-  it("reads the draft for @draft, downloading only its .mthds files and manifest", async () => {
-    const catalog = fakeCatalog({ draft: DRAFT, versions: { 2: VERSION_2 } });
-
-    const readings = await readingsOfStoredMethod(catalog, "mt_1", "draft");
-
-    expect(readings?.mainPipe).toBe("probe.echo");
-    expect(catalog.downloaded).toEqual([["probe.mthds"]]);
+    expect(bounded.readings.diagnostics.at(-1)).toMatchObject({
+      severity: "warning",
+      code: READINGS_COMPACTED_CODE,
+    });
+    expect(bytesOf(bounded.readings)).toBeLessThanOrEqual(READINGS_CAP);
+    // The output schema reads the compact form too.
+    expect(methodReadingsSchema.safeParse(bounded.readings).success).toBe(true);
   });
 
-  it("reads the version a suffix names", async () => {
-    const catalog = fakeCatalog({ draft: DRAFT, versions: { 2: VERSION_2 } });
+  it("gives none when even the compact form is past the cap, with its size", () => {
+    const bounded = boundReadings(readingsOfTree([file("chain.mthds", chain(120))])!);
 
-    const readings = await readingsOfStoredMethod(catalog, "mt_1", 2);
-
-    expect(readings?.mainPipe).toBe("pair.first");
-    expect(catalog.downloaded).toEqual([["METHODS.toml", "pair.mthds"]]);
-  });
-
-  it("reads the latest published version for a bare id the platform resolved to it", async () => {
-    const catalog = fakeCatalog({ draft: DRAFT, versions: { 1: DRAFT, 2: VERSION_2 } });
-
-    expect((await readingsOfStoredMethod(catalog, "mt_1", "latest"))?.mainPipe).toBe("pair.first");
-  });
-
-  it("reads another organization's public method as its latest published version, never a draft", async () => {
-    const catalog = fakeCatalog({ public: true, versions: { 2: VERSION_2 } });
-
-    expect((await readingsOfStoredMethod(catalog, "mt_1", "latest"))?.mainPipe).toBe("pair.first");
-    expect(await readingsOfStoredMethod(catalog, "mt_1", "draft")).toBeUndefined();
-  });
-
-  it("gives none when the content validated is not known, reading nothing", async () => {
-    const catalog = fakeCatalog({ draft: DRAFT });
-
-    expect(await readingsOfStoredMethod(catalog, "mt_1", undefined)).toBeUndefined();
-    expect(catalog.downloaded).toEqual([]);
-  });
-
-  it("gives none for a latest version a never-published method does not have", async () => {
-    expect(
-      await readingsOfStoredMethod(fakeCatalog({ draft: DRAFT }), "mt_1", "latest"),
-    ).toBeUndefined();
-  });
-
-  it("gives none when a catalog read fails", async () => {
-    expect(await readingsOfStoredMethod(fakeCatalog({ draft: DRAFT }), "mt_1", 7)).toBeUndefined();
-  });
-
-  it("gives none past the size bound, downloading nothing", async () => {
-    const big = `${ECHO_BUNDLE}\n# ${"x".repeat(READINGS_SOURCE_MAX_BYTES)}\n`;
-    const catalog = fakeCatalog({ draft: { "probe.mthds": big } });
-
-    expect(await readingsOfStoredMethod(catalog, "mt_1", "draft")).toBeUndefined();
-    expect(catalog.downloaded).toEqual([]);
-  });
-
-  it("gives none when the texts arrive after the deadline", async () => {
-    const catalog = fakeCatalog({ draft: DRAFT, delayMs: 200 });
-
-    expect(await readingsOfStoredMethod(catalog, "mt_1", "draft", 20)).toBeUndefined();
-  });
-
-  it("gives none through a client that cannot read the catalog", async () => {
-    expect(await readingsOfStoredMethod({}, "mt_1", "draft")).toBeUndefined();
+    expect(bounded.outcome).toBe("omitted");
+    if (bounded.outcome !== "omitted") return;
+    expect(bounded.bytes).toBeGreaterThan(READINGS_CAP);
   });
 });

@@ -9,7 +9,6 @@ import type {
   PresenceMarker,
   ValidateOptions,
 } from "@pipelex/sdk";
-import type { MethodReadings } from "mthds/readings";
 import { z } from "zod";
 
 import { GRAPH_PAGE_FILENAME, graphPageSection, writeGraphPage } from "./graph-page.js";
@@ -55,8 +54,14 @@ import type {
   ProblemItem,
   SubmittedFileInput,
 } from "./shared.js";
-import { methodReadingsSchema, readingsOfStoredMethod, readingsOfTree } from "./readings.js";
-import type { StoredMethodReader } from "./readings.js";
+import {
+  READINGS_CAP,
+  boundReadings,
+  methodReadingsSchema,
+  readingsOfTree,
+  readingsOfValidated,
+} from "./readings.js";
+import type { AnsweredReadings } from "./readings.js";
 import { methodTreeLimitsOf } from "./tree-limits.js";
 import type { TreeLimitsAware } from "./tree-limits.js";
 
@@ -341,10 +346,10 @@ export interface ValidationStructuredContent {
   files_sent?: string[];
   /**
    * The method's default readings, the `mthds` package's `MethodReadings` as
-   * it computed them, on every produced verdict whose method's texts were at
-   * hand (`readings.ts`).
+   * it computed them from the texts the verdict judged, whole or in the
+   * compact form past `READINGS_CAP` (`readings.ts`).
    */
-  readings?: MethodReadings;
+  readings?: AnsweredReadings;
   /** A valid verdict's advisory findings, the API's problem items as it sent them; absent when empty. */
   warnings?: ProblemItem[];
   /** An invalid verdict's faults, the API's problem items as it sent them. */
@@ -391,7 +396,7 @@ export interface ValidationResult {
   refusedForPython?: boolean;
 }
 
-export interface ValidationClient extends StoredMethodReader {
+export interface ValidationClient {
   /** `GET /v1/version`, read to learn whether a bare id names the draft or a version; optional on a test seam. */
   version?(): Promise<unknown>;
   /**
@@ -459,7 +464,7 @@ export async function validateMthds(
   }
 
   const result = withFilesSent(
-    await withReadings(await validateRequest(request, context), request.tree),
+    withReadings(await validateRequest(request, context), request.tree),
     request.tree,
   );
   const saveRoot = context.saveRoot;
@@ -526,44 +531,53 @@ export async function validateMethodTree(
   return withFilesSent((await validateRequest({ tree }, context)).result, tree);
 }
 
-/**
- * A validation's result with what produced it: the by-id plan, when there was
- * one, and the client that sent the request, which the readings of a saved
- * method are read through.
- */
+/** A validation's result with the report it projects, when the API produced one. */
 interface ValidatedRequest {
   result: ValidationResult;
-  plan?: SelectorPlan;
-  client?: ValidationClient;
+  report?: PipelexValidationResult;
 }
 
 /**
- * A produced verdict, valid or invalid, with the method's readings
- * (`readings.ts`): computed from the tree sent when the method came from
- * `method_dir` or `files`, and from the saved method's texts, read back from
- * the catalog, when it came from `method_id`. A `method_ref` is resolved by
- * the runner, which fetches the repository, so its texts never reach the
- * workshop and its verdict carries none. A call that produced no verdict
- * carries none either: its one problem is the answer. The readings never
- * change the verdict, and a failure to compute them only leaves them out.
+ * A produced verdict with the method's readings (`readings.ts`), always of the
+ * texts the verdict judged. A valid verdict echoes them, `mthds_contents`,
+ * whatever the selector, so its readings are read from the echo, from the
+ * entry pipe it names: nothing is read back from the catalog, and a save or a
+ * publish landing after the verdict cannot slip another revision under it. A
+ * tree's own texts stand in only when a runner predating the echo sent none.
+ * An invalid verdict echoes nothing, so only a tree the caller sent, whose
+ * texts are its own, is read then; an invalid verdict of a `method_ref` or a
+ * `method_id` carries none, since what the selector names may have moved since
+ * the server read it. A call that produced no verdict carries none either: its
+ * one problem is the answer. The readings never change the verdict: past
+ * `READINGS_CAP` they ride in their compact form, or not at all, which the
+ * summary then says.
  */
-async function withReadings(
+function withReadings(
   validated: ValidatedRequest,
   tree: MethodTreeToSend | undefined,
-): Promise<ValidationResult> {
-  const { result, plan, client } = validated;
-  if (result.structuredContent.status !== "ok") {
+): ValidationResult {
+  const { result, report } = validated;
+  if (result.structuredContent.status !== "ok" || report === undefined) {
     return result;
   }
-  let readings: MethodReadings | undefined;
-  if (tree !== undefined) {
-    readings = readingsOfTree(tree.files);
-  } else if (plan !== undefined && client !== undefined) {
-    readings = await readingsOfStoredMethod(client, plan.methodId, await plan.reads);
+  const readings =
+    (report.is_valid
+      ? readingsOfValidated(report.mthds_contents, result.mainPipeRef, tree?.files)
+      : undefined) ?? (tree === undefined ? undefined : readingsOfTree(tree.files));
+  if (readings === undefined) {
+    return result;
   }
-  return readings === undefined
-    ? result
-    : { ...result, structuredContent: { ...result.structuredContent, readings } };
+  const bounded = boundReadings(readings);
+  if (bounded.outcome === "omitted") {
+    return {
+      ...result,
+      summary: `${result.summary}\n\n## Readings\n\nThe method's readings were left out: even without their sites and values they come to ${bounded.bytes} bytes, over the ${READINGS_CAP}-byte bound on an answer.`,
+    };
+  }
+  return {
+    ...result,
+    structuredContent: { ...result.structuredContent, readings: bounded.readings },
+  };
 }
 
 async function validateRequest(
@@ -625,7 +639,7 @@ async function validateRequest(
   // workshop cannot read, `client.response_unreadable` of the 200 it came on.
   try {
     const result = validationResult(report);
-    return { result: await withMethodContent(result, plan, "validated"), plan, client };
+    return { result: await withMethodContent(result, plan, "validated"), report };
   } catch (err) {
     return {
       result: errorResult(

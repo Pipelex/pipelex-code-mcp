@@ -1093,7 +1093,7 @@
     },
     {
       "name": "mthds_validate",
-      "description": "Validate an MTHDS method with the Pipelex API — from its folder on disk passed as method_dir, from submitted files, from a published method's address passed as method_ref, or from a registered method's catalog id (mt_…) passed as method_id. Supply exactly ONE of method_dir / files / method_ref / method_id — never several; for a method on disk, prefer method_dir, which sends the folder's whole tree. Addresses and ids are resolved server-side, so no bundle enters the conversation. A bare id validates the method's latest published version, mt_…@draft its draft (what mthds_save_method wrote) and mt_…@<n> version n; the result says which. A valid verdict carries the main pipe's typed signature (main_pipe): its ref, each declared input with the concept it expects and how many items, and the concept it produces — type a call site from that instead of guessing the shapes of a method you cannot read. A verdict, valid or not, also carries readings (not for method_ref): each step's stage, task, focus and stakes, each input's role, each value's standing, with its source, stated by a hint or derived by a rule. Correct only a wrong reading, with the hint stating the right word; never write a derived reading into the method as a hint. A PipeDocGen step finds its template file in the tree sent: method_dir sends it with the rest of the folder, files takes it as a { path } item beside the .mthds file, and a valid verdict's warnings carry what the template check found in it. A method_dir, or files given as { path }, also gets the method's flowchart written beside its files as method-graph.html, a standalone page the user can open in a browser (graph_page: false skips it); the result says where.",
+      "description": "Validate an MTHDS method with the Pipelex API — from its folder on disk passed as method_dir, from submitted files, from a published method's address passed as method_ref, or from a registered method's catalog id (mt_…) passed as method_id. Supply exactly ONE of method_dir / files / method_ref / method_id — never several; for a method on disk, prefer method_dir, which sends the folder's whole tree. Addresses and ids are resolved server-side, so no bundle enters the conversation. A bare id validates the method's latest published version, mt_…@draft its draft (what mthds_save_method wrote) and mt_…@<n> version n; the result says which. A valid verdict carries the main pipe's typed signature (main_pipe): its ref, each declared input with the concept it expects and how many items, and the concept it produces — type a call site from that instead of guessing the shapes of a method you cannot read. A verdict also carries readings (an invalid one only for method_dir and files): each step's stage, task, focus and stakes, each input's role, each value's standing, with its source, stated by a hint or derived by a rule. Correct only a wrong reading, with the hint stating the right word; never write a derived reading into the method as a hint. A PipeDocGen step finds its template file in the tree sent: method_dir sends it with the rest of the folder, files takes it as a { path } item beside the .mthds file, and a valid verdict's warnings carry what the template check found in it. A method_dir, or files given as { path }, also gets the method's flowchart written beside its files as method-graph.html, a standalone page the user can open in a browser (graph_page: false skips it); the result says where.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1532,6 +1532,7 @@
                 ]
               },
               "sites": {
+                "description": "Each place in the tree of pipes the main pipe runs, by site path (domain.code, then step_<n>, branch_<n>, outcome_<key>, default, item): its stage, task, focus and stakes, the pipe run there and the values it reads and writes. Absent in the compact form, sent when the whole readings exceed 32 KiB; a readings-compacted diagnostic then says so.",
                 "type": "object",
                 "propertyNames": {
                   "type": "string"
@@ -1951,8 +1952,7 @@
                     "onThread"
                   ],
                   "additionalProperties": {}
-                },
-                "description": "Each place in the tree of pipes the main pipe runs, by site path (domain.code, then step_<n>, branch_<n>, outcome_<key>, default, item): its stage, task, focus and stakes, the pipe run there and the values it reads and writes."
+                }
               },
               "pipes": {
                 "type": "object",
@@ -2261,6 +2261,7 @@
                 "description": "Each method input, in the main pipe's order, with its role."
               },
               "values": {
+                "description": "Each value by address (input:<name>, <site path>:<name>), with its standing. Absent in the compact form, as sites is.",
                 "type": "object",
                 "propertyNames": {
                   "type": "string"
@@ -2347,8 +2348,7 @@
                     "onThread"
                   ],
                   "additionalProperties": {}
-                },
-                "description": "Each value by address (input:<name>, <site path>:<name>), with its standing."
+                }
               },
               "thread": {
                 "type": "array",
@@ -2433,15 +2433,13 @@
             "required": [
               "standardVersion",
               "mainPipe",
-              "sites",
               "pipes",
               "inputs",
-              "values",
               "thread",
               "diagnostics"
             ],
             "additionalProperties": {},
-            "description": "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Present on a valid or an invalid verdict; absent when no verdict was produced, for a method_ref, whose texts only the server reads, and when a saved method's texts could not be read."
+            "description": "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Read from the texts the verdict judged: on a valid verdict, the ones it echoes, from the entry pipe it names; on an invalid one, only for method_dir and files, the caller's own texts. Absent when no verdict was produced, on an invalid verdict of method_ref or method_id, and when even the compact form exceeds 32 KiB."
           },
           "warnings": {
             "description": "A valid verdict's advisory findings, one problem item each, which never change is_valid; absent when there are none. A finding of a PipeDocGen step's template check, such as a field that matches no input, is a pipelex.docgen.template_warning item naming the template and the finding, located at its pipe.",
