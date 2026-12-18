@@ -9,6 +9,7 @@ import type {
   PresenceMarker,
   ValidateOptions,
 } from "@pipelex/sdk";
+import type { MethodReadings } from "mthds/readings";
 import { z } from "zod";
 
 import { GRAPH_PAGE_FILENAME, graphPageSection, writeGraphPage } from "./graph-page.js";
@@ -54,6 +55,8 @@ import type {
   ProblemItem,
   SubmittedFileInput,
 } from "./shared.js";
+import { methodReadingsSchema, readingsOfStoredMethod, readingsOfTree } from "./readings.js";
+import type { StoredMethodReader } from "./readings.js";
 import { methodTreeLimitsOf } from "./tree-limits.js";
 import type { TreeLimitsAware } from "./tree-limits.js";
 
@@ -252,6 +255,7 @@ const validationStructuredContentSchema = z.object({
     ),
   method_version: methodVersionReportSchema,
   files_sent: filesSentSchema,
+  readings: methodReadingsSchema.optional(),
   warnings: z
     .array(problemItemSchema)
     .optional()
@@ -335,6 +339,12 @@ export interface ValidationStructuredContent {
   method_version?: MethodVersionReport;
   /** Validations of a tree, from `method_dir` or `files`: every file sent. */
   files_sent?: string[];
+  /**
+   * The method's default readings, the `mthds` package's `MethodReadings` as
+   * it computed them, on every produced verdict whose method's texts were at
+   * hand (`readings.ts`).
+   */
+  readings?: MethodReadings;
   /** A valid verdict's advisory findings, the API's problem items as it sent them; absent when empty. */
   warnings?: ProblemItem[];
   /** An invalid verdict's faults, the API's problem items as it sent them. */
@@ -381,7 +391,7 @@ export interface ValidationResult {
   refusedForPython?: boolean;
 }
 
-export interface ValidationClient {
+export interface ValidationClient extends StoredMethodReader {
   /** `GET /v1/version`, read to learn whether a bare id names the draft or a version; optional on a test seam. */
   version?(): Promise<unknown>;
   /**
@@ -448,7 +458,10 @@ export async function validateMthds(
     return errorResult(faultsProblem(inputFaults), context);
   }
 
-  const result = withFilesSent(await validateRequest(request, context), request.tree);
+  const result = withFilesSent(
+    await withReadings(await validateRequest(request, context), request.tree),
+    request.tree,
+  );
   const saveRoot = context.saveRoot;
   const pageFiles = graphPageFilesOf(input, request.tree);
   if (saveRoot === undefined || pageFiles === undefined) {
@@ -510,13 +523,53 @@ export async function validateMethodTree(
   tree: MethodTreeToSend,
   context: ValidationContext,
 ): Promise<ValidationResult> {
-  return withFilesSent(await validateRequest({ tree }, context), tree);
+  return withFilesSent((await validateRequest({ tree }, context)).result, tree);
+}
+
+/**
+ * A validation's result with what produced it: the by-id plan, when there was
+ * one, and the client that sent the request, which the readings of a saved
+ * method are read through.
+ */
+interface ValidatedRequest {
+  result: ValidationResult;
+  plan?: SelectorPlan;
+  client?: ValidationClient;
+}
+
+/**
+ * A produced verdict, valid or invalid, with the method's readings
+ * (`readings.ts`): computed from the tree sent when the method came from
+ * `method_dir` or `files`, and from the saved method's texts, read back from
+ * the catalog, when it came from `method_id`. A `method_ref` is resolved by
+ * the runner, which fetches the repository, so its texts never reach the
+ * workshop and its verdict carries none. A call that produced no verdict
+ * carries none either: its one problem is the answer. The readings never
+ * change the verdict, and a failure to compute them only leaves them out.
+ */
+async function withReadings(
+  validated: ValidatedRequest,
+  tree: MethodTreeToSend | undefined,
+): Promise<ValidationResult> {
+  const { result, plan, client } = validated;
+  if (result.structuredContent.status !== "ok") {
+    return result;
+  }
+  let readings: MethodReadings | undefined;
+  if (tree !== undefined) {
+    readings = readingsOfTree(tree.files);
+  } else if (plan !== undefined && client !== undefined) {
+    readings = await readingsOfStoredMethod(client, plan.methodId, await plan.reads);
+  }
+  return readings === undefined
+    ? result
+    : { ...result, structuredContent: { ...result.structuredContent, readings } };
 }
 
 async function validateRequest(
   request: ResolvedValidateRequest,
   context: ValidationContext,
-): Promise<ValidationResult> {
+): Promise<ValidatedRequest> {
   let report: PipelexValidationResult;
   let plan: SelectorPlan | undefined;
   let client: ValidationClient | undefined;
@@ -562,7 +615,9 @@ async function validateRequest(
     };
     // A client that could not be built, or an argument refused before
     // sending, sent no file of the tree.
-    return client === undefined || failedBeforeSending(err) ? markUnsent(failed) : failed;
+    return {
+      result: client === undefined || failedBeforeSending(err) ? markUnsent(failed) : failed,
+    };
   }
 
   // The API responded; projecting it must not be reported as an unreachable
@@ -570,20 +625,22 @@ async function validateRequest(
   // workshop cannot read, `client.response_unreadable` of the 200 it came on.
   try {
     const result = validationResult(report);
-    return await withMethodContent(result, plan, "validated");
+    return { result: await withMethodContent(result, plan, "validated"), plan, client };
   } catch (err) {
-    return errorResult(
-      buildProblem(
-        "client.response_unreadable",
-        { status: 200 },
-        {
-          extra: {
-            message: `${err instanceof Error ? err.message : "The Pipelex API returned a malformed validation report."} The API answered, but its report was missing required fields.`,
+    return {
+      result: errorResult(
+        buildProblem(
+          "client.response_unreadable",
+          { status: 200 },
+          {
+            extra: {
+              message: `${err instanceof Error ? err.message : "The Pipelex API returned a malformed validation report."} The API answered, but its report was missing required fields.`,
+            },
           },
-        },
+        ),
+        context,
       ),
-      context,
-    );
+    };
   }
 }
 

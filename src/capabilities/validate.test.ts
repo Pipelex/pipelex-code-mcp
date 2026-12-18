@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiResponseError, ApiUnreachableError, RequestArgumentError } from "@pipelex/sdk";
 import type {
   InputForm,
+  MethodDetail,
   MethodTreeSource,
   OutputForm,
   PipeIOContracts,
@@ -17,8 +18,11 @@ import type {
   ValidateOptions,
 } from "@pipelex/sdk";
 
+import { defaultReadings } from "mthds/readings";
+
 import { localMethodFileResolver } from "../files.js";
 import { GRAPH_PAGE_FILENAME, GRAPH_PAGE_MARK } from "./graph-page.js";
+import { fakeMethodResolver } from "./method-tree-fixtures.js";
 import { DEFAULT_API_URL, problemOf, SECRET_REASON } from "./shared.js";
 import type { FileResolver } from "./shared.js";
 import { imageFieldPaths, toolResult, validateMthds, validationResult } from "./validate.js";
@@ -2193,6 +2197,137 @@ describe("validateMthds by selector (server pass-through)", () => {
       params: { argument: "files", reason: "missing" },
       location: { field: "files" },
     });
+  });
+});
+
+describe("the method's readings", () => {
+  const BUNDLE = `domain = "probe"
+main_pipe = "echo"
+
+[pipe.echo]
+type = "PipeLLM"
+description = "Echo a topic"
+inputs = { topic = "Text" }
+output = "Text"
+prompt = "Say: $topic"
+`;
+  const expected = defaultReadings({ bundles: [{ name: "probe.mthds", content: BUNDLE }] });
+
+  it("carries the mthds package's readings of the files sent, unchanged, on a valid verdict", async () => {
+    const result = await validateMthds(
+      { files: [{ content: BUNDLE, uri: "probe.mthds" }] },
+      { baseUrl: DEFAULT_API_URL, client: onTree(() => validReport) },
+    );
+
+    expect(result.structuredContent.readings).toEqual(expected);
+    expect(result.structuredContent.readings?.inputs[0]?.role).toEqual({
+      value: "subject",
+      source: { from: "derived", rule: "role.first-input" },
+    });
+    // The model reads them from the structured content; the prose stays the API's.
+    expect(toolResult(result).structuredContent.readings).toEqual(expected);
+    expect(result.summary).not.toContain("readings");
+  });
+
+  it("carries them on an invalid verdict too, which they never change", async () => {
+    const result = await validateMthds(
+      { files: [{ content: BUNDLE, uri: "probe.mthds" }] },
+      { baseUrl: DEFAULT_API_URL, client: onTree(() => invalidReport) },
+    );
+
+    expect(result.structuredContent.is_valid).toBe(false);
+    expect(result.structuredContent.readings).toEqual(expected);
+  });
+
+  it("reads a folder whole, from the main pipe its manifest names", async () => {
+    const result = await validateMthds(
+      { method_dir: "methods/probe", graph_page: false },
+      {
+        baseUrl: DEFAULT_API_URL,
+        resolver: fakeMethodResolver({
+          folder: {
+            "METHODS.toml": '[package]\nmain_pipe = "probe.other"\n',
+            "probe.mthds": BUNDLE.replace(
+              'prompt = "Say: $topic"',
+              'prompt = "Say: $topic"\n\n[pipe.other]\ntype = "PipeLLM"\ndescription = "Other"\ninputs = { note = "Text" }\noutput = "Text"\nprompt = "Note: $note"',
+            ),
+          },
+        }),
+        client: onTree(() => validReport),
+      },
+    );
+
+    expect(result.structuredContent.readings?.mainPipe).toBe("probe.other");
+  });
+
+  it("carries none when no verdict was produced", async () => {
+    const result = await validateMthds(
+      { files: [{ content: BUNDLE, uri: "probe.mthds" }] },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: onTree(() => {
+          throw new ApiUnreachableError("connection refused", DEFAULT_API_URL, "ECONNREFUSED");
+        }),
+      },
+    );
+
+    expect(result.structuredContent.status).toBe("error");
+    expect(result.structuredContent).not.toHaveProperty("readings");
+  });
+
+  it("carries none for a method_ref, whose texts the runner alone fetches", async () => {
+    const result = await validateMthds(
+      { method_ref: "github.com/Pipelex/methods/documents@v0.1.0" },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: {
+          validate: async () => validReport,
+          getMethod: () => Promise.reject(new Error("no catalog read for an address")),
+        },
+      },
+    );
+
+    expect(result.structuredContent.status).toBe("ok");
+    expect(result.structuredContent).not.toHaveProperty("readings");
+  });
+
+  it("reads a saved method's texts from the catalog, the content the selector names", async () => {
+    const asked: string[] = [];
+    const result = await validateMthds(
+      { method_id: "mt_123@draft" },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: {
+          validate: async () => validReport,
+          async getMethod(methodId) {
+            asked.push(`getMethod ${methodId}`);
+            return {
+              method_id: methodId,
+              updated_at: "2026-12-17T10:00:00Z",
+              latest_version: null,
+              files: [
+                {
+                  path: "probe.mthds",
+                  sha256: "0".repeat(64),
+                  size: BUNDLE.length,
+                  url: "https://storage.invalid/probe.mthds",
+                  expires_at: "2026-12-18T00:15:00Z",
+                },
+              ],
+            } as unknown as MethodDetail;
+          },
+          getMethodVersion: () => Promise.reject(new Error("the draft has no version")),
+          async writeMethodTree(files, { destination }) {
+            await fs.mkdir(destination, { recursive: true });
+            for (const file of files) await fs.writeFile(path.join(destination, file.path), BUNDLE);
+          },
+        },
+      },
+    );
+
+    expect(asked).toEqual(["getMethod mt_123"]);
+    expect(result.structuredContent.method_version).toBe("draft");
+    expect(result.structuredContent.readings).toEqual(expected);
   });
 });
 

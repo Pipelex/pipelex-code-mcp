@@ -4,7 +4,13 @@ This is the changelog of the workshop, `@pipelex/code-mcp` on npm (`@pipelex/mcp
 
 ## [Unreleased]
 
+### Added
+
+- **`mthds_validate` answers with the method's readings**: every produced verdict, valid or invalid, of a method given as `method_dir`, `files` or `method_id` now carries `readings`, the method's default readings as the MTHDS standard defines them and the `mthds` package's `mthds/readings` computes them from its `.mthds` texts: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread, every reading marked stated by a hint or derived by a named rule. The object is the package's `MethodReadings`, unchanged. A by-id validation reads the content it validated back from the catalog, its `.mthds` files and manifest only, and leaves the readings out when it cannot tell which content that was, past 1 MiB or after ten seconds; a `method_ref` carries none, since its texts never reach the workshop. The tool description tells the model to correct only a wrong reading, by writing the hint that states the right word, and never to write a derived reading into the method. The output schema of `mthds_validate` changes with it, so the pinned contract moves.
+
 ### Changed
+
+- **`mthds` 0.45.0 and `smol-toml`**: the workshop now depends on `mthds` `^0.45.0`, for `mthds/readings`, ahead of the `^0.39.0` line `@pipelex/sdk` 0.79 depends on, so an install carries both until the SDK moves; and it declares `smol-toml` `^1.9.1`, which `mthds` already depends on, to read a manifest's `main_pipe`.
 
 - **The README and the host guide install the Pipelex Code plugin, whose server key is `pipelex-code`**: the get-started installs `pipelex-code@pipelex-plugins` on Claude Code and Codex, links `pipelex-code-vibe/` as `pipelex-code` on Mistral Vibe, registers the tools there with `vibe mcp add pipelex-code … @pipelex/code-mcp@latest`, names the Vibe skills `/pipelex-code:<skill>` and logs in with `npx -y @pipelex/code-mcp@latest login`, and the host table below it calls the coding plugin the Pipelex Code plugin. The host registration guide's snippets for Claude Code, Codex, Cursor, Claude Desktop and Mistral Vibe register the workshop under `pipelex-code`, the key the plugin uses, because `pipelex` is the hosted Pipelex MCP's key; a `pipelex` Vibe entry an earlier install or an earlier version of the guide wrote is removed with `vibe mcp remove pipelex`.
 

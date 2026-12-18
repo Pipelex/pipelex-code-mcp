@@ -226,6 +226,7 @@ With `reference`, the runner checks that reference, which may be a preset (`$`),
   warnings?: ProblemItem[];        // a valid verdict's advisory findings, one problem item each; absent when none
   errors?: ProblemItem[];          // is_valid false only: the faults, one problem item each
   files_sent?: string[];           // method_dir and files: every file of the tree sent
+  readings?: MethodReadings;       // every produced verdict, valid or not, from method_dir, files or method_id: the mthds package's readings
   problem?: Problem;               // status error only (see Success and verdict discipline)
 }
 ```
@@ -235,6 +236,35 @@ With `reference`, the runner checks that reference, which may be a preset (`$`),
 `main_pipe` is the main pipe's typed signature — what an agent needs to write a call site against a method whose source it never sees (a `method_ref` or `method_id` call), instead of guessing the produced concept. It is present on every valid verdict for which the server settled an effective entry pipe — for a published method, the one its manifest names — pending signatures included. Its absence means no entry pipe was settled, not that the method declares none. Any malformed member omits the whole signature rather than emitting a partial one; the verdict is unaffected. The same thing is rendered as one line of the Markdown summary, `demo.main(document: legal.Contract, notes?: native.Text, tags: native.Text[]) -> analysis.Report[2]` (`?` may be omitted, `[]` a list, `[N]` exactly N).
 
 `output.images` answers "will this method produce pictures?" before anything runs. It lists where images sit inside the produced output, as paths from its root: `$` is the output itself, `$.name` a field of it, `$[]` an element of a list, `$[].name` a field of one — so a top-level `Image` output is `["$"]`, an `Image[]` is `["$[]"]`, and the question is `images.length > 0`. It is read from the MTHDS standard's output-form descriptor, which the capability requests from the API, so it costs nothing at run time. An empty array and an absent member are **different answers**: `[]` means the output was described and holds no image, while absence means nothing described it — unknown, not none. The rendered summary line says it too, as a trailing ` (produces images)`.
+
+`readings` is the method's **default readings**, as the MTHDS standard defines them on its "Default Readings" page: what each step reads as (its `stage`, `task`, `focus` and `stakes`), each method input's `role`, each value's `standing`, and the subject's `thread`. Every reading is `{ value, source }`, and its source says where the word comes from: `{ from: "stated", pipe }` (or `concept`, for a role a concept declares) when a hint the method writes states it, `{ from: "derived", rule }` when no hint does and a named rule of the standard derives it. The workshop computes nothing of them itself: they are the `mthds` package's `defaultReadings` (`mthds/readings`) over the method's `.mthds` texts, relayed in the package's own shape, `MethodReadings`, so the hosted console's `pipelex_draft_validate` carries the same object under the same name. For a method on one step:
+
+```json
+{
+  "standardVersion": "13.0.0",
+  "mainPipe": "probe.echo",
+  "sites": {
+    "probe.echo": {
+      "path": "probe.echo", "parent": null, "pipe": "probe.echo", "pipeType": "PipeLLM",
+      "stage": { "value": "drafting", "source": { "from": "derived", "rule": "stage.writes-main-output" } },
+      "task": { "value": "writing", "source": { "from": "derived", "rule": "task.text-output" } },
+      "focus": { "value": "standard", "source": { "from": "derived", "rule": "focus.standard" } },
+      "stakes": { "value": null, "source": { "from": "derived", "rule": "stakes.unstated" } },
+      "reads": ["input:topic"], "writes": ["probe.echo:text"], "onThread": true
+    }
+  },
+  "pipes": { "probe.echo": { "pipe": "probe.echo", "sites": ["probe.echo"], "stage": { "…": "as on its site" } } },
+  "inputs": [
+    { "name": "topic", "value": "input:topic", "concept": "native.Text",
+      "role": { "value": "subject", "source": { "from": "derived", "rule": "role.first-input" } } }
+  ],
+  "values": { "input:topic": { "…": "…" }, "probe.echo:text": { "…": "…" } },
+  "thread": [ { "value": "input:topic", "source": { "from": "derived", "rule": "thread.subject-input" } } ],
+  "diagnostics": []
+}
+```
+
+Read them to see how the method will be drawn and shown, and correct only a reading that is wrong, by writing the hint that states the right word. Never write a derived reading into the method as a hint: a derived reading follows the method as it changes, and a hint freezes it. The readings ride **every produced verdict, valid or invalid**, since the package reads whatever it can of the texts and reports what it skipped in `diagnostics`; they never change the verdict, and a call that produced no verdict carries none. Where the texts come from depends on the selector: `method_dir` and `files` read the tree sent, with the main pipe the folder's `METHODS.toml` names, else the one the bundles declare; `method_id` reads the content the selector named back from the catalog (the draft, a version, or the latest published version), downloading only its `.mthds` files and manifest, and leaves the readings out when it cannot tell which content was validated, when those files exceed 1 MiB, or when they do not arrive within ten seconds. A `method_ref` carries none: the runner fetches the repository, and its texts never reach the workshop.
 
 The MCP `content` text is the API's rendered summary, with the signature line appended. The source forms are **mutually exclusive — supply exactly one**. `method_ref` validates a published method by its address (`github.com/<owner>/<repo>[/<selector>][@<tag>]`, e.g. `github.com/Pipelex/methods/documents@v0.1.0`); `method_id` validates a registered method by its catalog id, the content its suffix names (requires an API key, since the catalog is org-scoped). Both are **server pass-throughs**: the selector rides the `/v1/validate` body and the hosted API resolves it — no method source enters the conversation.
 
