@@ -1727,54 +1727,6 @@ export function buildApiConfig(env: ApiEnv = process.env): ApiConfig {
   };
 }
 
-/**
- * The bundle blueprint's declared `main_pipe`, qualified by the blueprint's
- * `domain` when it is authored bare — the fallback pipe the validate
- * capability consults behind the runner's own `default_pipe_ref`.
- *
- * Every read is defensive: `bundle_blueprint` is opaque transport (its schema
- * is the runtime's, not this server's), so a blueprint that is not an object,
- * a non-string `main_pipe` and a non-string `domain` are all "the blueprint
- * declares none" rather than something to guess at.
- *
- * **A `main_pipe` that already carries a domain is returned untouched**, which
- * is the rule `@pipelex/sdk`'s own `readBlueprintMainPipeRef` applies and which
- * this repo used to get wrong by always prefixing: a cross-domain
- * `main_pipe = "other.shout"` became `demo.other.shout`, a ref that keys
- * neither `pipe_io_contracts` nor `input_form`, so the signature silently went
- * missing instead of being found. Only reachable on a runner old enough to
- * serve no `default_pipe_ref`, which is why it went unseen.
- *
- * **Both members are trimmed before use**, which is not cosmetic: the SDK reads
- * them through its own `nonEmptyString`, so without the trim a padded
- * `main_pipe` keyed nothing here and `domain.main` there, and the signature
- * named a different pipe from the one the SDK selects. Nothing upstream
- * strips it: `pipelex`'s `DomainBlueprint.main_pipe` is a bare `str` with no
- * validator, so a padded TOML value reaches the wire intact.
- */
-export function blueprintMainPipeRefOf(blueprint: unknown): string | undefined {
-  if (blueprint === null || typeof blueprint !== "object" || Array.isArray(blueprint)) {
-    return undefined;
-  }
-  const record = blueprint as Record<string, unknown>;
-  const mainPipe = trimmedNonEmpty(record.main_pipe);
-  if (mainPipe === undefined) {
-    return undefined;
-  }
-  if (mainPipe.includes(".")) {
-    return mainPipe;
-  }
-  const domain = trimmedNonEmpty(record.domain);
-  return domain === undefined ? undefined : `${domain}.${mainPipe}`;
-}
-
-/** A trimmed non-empty string, or `undefined` — the SDK's `nonEmptyString` rule. */
-function trimmedNonEmpty(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
 /** A plain object, or `undefined` — the one narrowing step every artifact check starts from. */
 export function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)

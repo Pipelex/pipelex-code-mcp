@@ -373,6 +373,7 @@ export const mthdsValidateTool = defineTool({
     "Addresses and ids are resolved server-side, so no bundle enters the conversation. A bare id validates the method's latest published version, mt_…@draft its draft (what mthds_save_method wrote) and mt_…@<n> version n; the result says which. " +
     "A valid verdict carries the main pipe's typed signature (main_pipe): its ref, each declared input with the concept it expects and how many items, and the concept it produces — " +
     "type a call site from that instead of guessing the shapes of a method you cannot read. " +
+    "A verdict also carries readings (an invalid one only for method_dir and files): each step's stage, task, focus and stakes, each input's role, each value's standing, with its source, stated by a hint or derived by a rule. Correct only a wrong reading, with the hint stating the right word; never write a derived reading into the method as a hint. " +
     "A PipeDocGen step finds its template file in the tree sent: method_dir sends it with the rest of the folder, files takes it as a { path } item beside the .mthds file, and a valid verdict's warnings carry what the template check found in it. " +
     `A method_dir, or files given as { path }, also gets the method's flowchart written beside its files as ${GRAPH_PAGE_FILENAME}, a standalone page the user can open in a browser (graph_page: false skips it); the result says where.`,
   inputSchema: mthdsValidateInputSchema,

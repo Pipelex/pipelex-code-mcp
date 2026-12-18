@@ -57,7 +57,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.0",
     "@pipelex/sdk": "^0.79.0",
-    "mthds": "^0.39.0",
+    "mthds": "^0.47.0",
     "zod": "^4.6.6"
   },
   "devDependencies": {

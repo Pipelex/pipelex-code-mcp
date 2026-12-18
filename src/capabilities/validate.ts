@@ -25,7 +25,6 @@ import type { GraphPageFile, GraphPageOutcome } from "./graph-page.js";
 import {
   METHOD_REF_GRAMMAR,
   asRecord,
-  blueprintMainPipeRefOf,
   buildApiConfig,
   createPipelexApiClient,
   faultsProblem,
@@ -54,6 +53,15 @@ import type {
   ProblemItem,
   SubmittedFileInput,
 } from "./shared.js";
+import {
+  READINGS_CAP,
+  READINGS_SOURCE_CAP,
+  boundReadings,
+  methodReadingsSchema,
+  readingsOfTree,
+  readingsOfValidated,
+} from "./readings.js";
+import type { AnsweredReadings } from "./readings.js";
 import { methodTreeLimitsOf } from "./tree-limits.js";
 import type { TreeLimitsAware } from "./tree-limits.js";
 
@@ -252,6 +260,7 @@ const validationStructuredContentSchema = z.object({
     ),
   method_version: methodVersionReportSchema,
   files_sent: filesSentSchema,
+  readings: methodReadingsSchema.optional(),
   warnings: z
     .array(problemItemSchema)
     .optional()
@@ -335,6 +344,12 @@ export interface ValidationStructuredContent {
   method_version?: MethodVersionReport;
   /** Validations of a tree, from `method_dir` or `files`: every file sent. */
   files_sent?: string[];
+  /**
+   * The method's default readings, the `mthds` package's `MethodReadings` as
+   * it computed them from the texts the verdict judged, whole or in the
+   * compact form past `READINGS_CAP` (`readings.ts`).
+   */
+  readings?: AnsweredReadings;
   /** A valid verdict's advisory findings, the API's problem items as it sent them; absent when empty. */
   warnings?: ProblemItem[];
   /** An invalid verdict's faults, the API's problem items as it sent them. */
@@ -363,8 +378,7 @@ export interface ValidationResult {
   graphPage?: GraphPageOutcome;
   /**
    * The effective entry pipe as a namespaced `pipe_ref` (`defaultPipeRefOf`:
-   * the report's `default_pipe_ref`, the blueprint's `domain.main_pipe` only
-   * behind an absent field). It rides `_meta.main_pipe_ref` on every valid
+   * the report's `default_pipe_ref`, and nothing behind it). It rides `_meta.main_pipe_ref` on every valid
    * verdict that settles one, the signature's ref being the same, so a raw MCP
    * consumer can read it without parsing the report. Absent when nothing
    * settled an entry pipe.
@@ -448,7 +462,10 @@ export async function validateMthds(
     return errorResult(faultsProblem(inputFaults), context);
   }
 
-  const result = withFilesSent(await validateRequest(request, context), request.tree);
+  const result = withFilesSent(
+    withReadings(await validateRequest(request, context), request.tree),
+    request.tree,
+  );
   const saveRoot = context.saveRoot;
   const pageFiles = graphPageFilesOf(input, request.tree);
   if (saveRoot === undefined || pageFiles === undefined) {
@@ -510,13 +527,74 @@ export async function validateMethodTree(
   tree: MethodTreeToSend,
   context: ValidationContext,
 ): Promise<ValidationResult> {
-  return withFilesSent(await validateRequest({ tree }, context), tree);
+  return withFilesSent((await validateRequest({ tree }, context)).result, tree);
+}
+
+/** A validation's result with the report it projects, when the API produced one. */
+interface ValidatedRequest {
+  result: ValidationResult;
+  report?: PipelexValidationResult;
+}
+
+/**
+ * A produced verdict with the method's readings (`readings.ts`), always of the
+ * texts the verdict judged. A valid verdict echoes them, `mthds_contents`,
+ * whatever the selector, so its readings are read from the echo, from the
+ * entry pipe it names, or from none when it names none ({@link readingsEntryOf}):
+ * nothing is read back from the catalog, and a save or a publish landing after
+ * the verdict cannot slip another revision under it. An invalid verdict
+ * echoes nothing, so only a tree the caller sent, whose
+ * texts are its own, is read then; an invalid verdict of a `method_ref` or a
+ * `method_id` carries none, since what the selector names may have moved since
+ * the server read it. A call that produced no verdict carries none either: its
+ * one problem is the answer. The readings never change the verdict: past
+ * `READINGS_SOURCE_CAP` bytes of `.mthds` text they are not computed, and past
+ * `READINGS_CAP` they ride in a compact form, or not at all; the summary says
+ * when they are left out.
+ */
+function withReadings(
+  validated: ValidatedRequest,
+  tree: MethodTreeToSend | undefined,
+): ValidationResult {
+  const { result, report } = validated;
+  if (result.structuredContent.status !== "ok" || report === undefined) {
+    return result;
+  }
+  const read = report.is_valid
+    ? readingsOfValidated(
+        report.mthds_contents,
+        readingsEntryOf(report as PipelexValidationReport),
+        tree?.files,
+      )
+    : tree === undefined
+      ? undefined
+      : readingsOfTree(tree.files);
+  if (read === undefined) {
+    return result;
+  }
+  if (read.outcome === "source-too-large") {
+    return {
+      ...result,
+      summary: `${result.summary}\n\n## Readings\n\nThe method's readings were not computed: its .mthds texts come to ${read.bytes} bytes, over the ${READINGS_SOURCE_CAP}-byte bound on what they are read from.`,
+    };
+  }
+  const bounded = boundReadings(read.readings);
+  if (bounded.outcome === "omitted") {
+    return {
+      ...result,
+      summary: `${result.summary}\n\n## Readings\n\nThe method's readings were left out: even in their smaller compact form, without sites, values, thread or each pipe's sites, they come to ${bounded.bytes} bytes, over the ${READINGS_CAP}-byte bound on an answer.`,
+    };
+  }
+  return {
+    ...result,
+    structuredContent: { ...result.structuredContent, readings: bounded.readings },
+  };
 }
 
 async function validateRequest(
   request: ResolvedValidateRequest,
   context: ValidationContext,
-): Promise<ValidationResult> {
+): Promise<ValidatedRequest> {
   let report: PipelexValidationResult;
   let plan: SelectorPlan | undefined;
   let client: ValidationClient | undefined;
@@ -562,7 +640,9 @@ async function validateRequest(
     };
     // A client that could not be built, or an argument refused before
     // sending, sent no file of the tree.
-    return client === undefined || failedBeforeSending(err) ? markUnsent(failed) : failed;
+    return {
+      result: client === undefined || failedBeforeSending(err) ? markUnsent(failed) : failed,
+    };
   }
 
   // The API responded; projecting it must not be reported as an unreachable
@@ -570,20 +650,22 @@ async function validateRequest(
   // workshop cannot read, `client.response_unreadable` of the 200 it came on.
   try {
     const result = validationResult(report);
-    return await withMethodContent(result, plan, "validated");
+    return { result: await withMethodContent(result, plan, "validated"), report };
   } catch (err) {
-    return errorResult(
-      buildProblem(
-        "client.response_unreadable",
-        { status: 200 },
-        {
-          extra: {
-            message: `${err instanceof Error ? err.message : "The Pipelex API returned a malformed validation report."} The API answered, but its report was missing required fields.`,
+    return {
+      result: errorResult(
+        buildProblem(
+          "client.response_unreadable",
+          { status: 200 },
+          {
+            extra: {
+              message: `${err instanceof Error ? err.message : "The Pipelex API returned a malformed validation report."} The API answered, but its report was missing required fields.`,
+            },
           },
-        },
+        ),
+        context,
       ),
-      context,
-    );
+    };
   }
 }
 
@@ -1034,32 +1116,39 @@ function isPresenceMarker(value: unknown): value is PresenceMarker {
  * The pipe a selector-less run of this same request would execute, or undefined
  * when nothing settles one.
  *
- * The server's own `default_pipe_ref` wins unconditionally: it is the only
+ * The server's own `default_pipe_ref` is the answer: it is the only
  * signal that knows a `method_ref` package's manifest (`METHODS.toml`), whose
  * `main_pipe` outranks the bundle-level declaration on the run and build
  * routes, so a package where the two differ would otherwise get a signature
  * typing a call site `mthds_run` will not run.
  *
- * The three arms are distinct on purpose, and `null` is not `undefined` here:
+ * The field is the whole signal, and the blueprint is never consulted behind it:
  *
  * - a non-empty string is the stated default;
- * - `null` — or any other value the field carries — is the server saying it
- *   determined **no** default (no `main_pipe` anywhere, or a manifest naming a
- *   pipe the closure does not declare or declares in several domains), which is
- *   exactly when a selector-less `mthds_run` would fail to resolve one too, so
- *   the blueprint must NOT be consulted behind it;
- * - the field being **absent** means the runner predates it, and only then does
- *   the blueprint derivation stand.
- *
- * A JSON body cannot produce an own property holding `undefined`, so reading the
- * field is the whole absence test.
+ * - its absence, which is how the runner says it determined **no** default
+ *   (it drops an unset member from the body rather than sending `null`: no
+ *   `main_pipe` anywhere, a manifest naming none while a bundle declares one,
+ *   several bundles each declaring one, or a manifest naming a pipe the closure
+ *   does not declare or declares in several domains), is exactly when a
+ *   selector-less `mthds_run` would fail to resolve one too, so no signature is
+ *   typed then;
+ * - `null`, or any other value the field carries, reads the same way.
  */
 export function defaultPipeRefOf(report: PipelexValidationReport): string | undefined {
   const stated: unknown = report.default_pipe_ref;
-  if (stated === undefined) {
-    return blueprintMainPipeRefOf(report.bundle_blueprint);
-  }
   return typeof stated === "string" && stated.length > 0 ? stated : undefined;
+}
+
+/**
+ * The entry pipe a valid verdict's readings start from, as the `mthds`
+ * package's `MethodSource.mainPipe` takes it: the pipe {@link defaultPipeRefOf}
+ * reads, else `null`, no entry pipe, so the readings start from none, with the
+ * package's `missing-main-pipe` warning, rather than from a `main_pipe` the
+ * bundles declare that a selector-less run would not execute. Never
+ * `undefined`, which would let the package fall back to the bundles' own.
+ */
+export function readingsEntryOf(report: PipelexValidationReport): string | null {
+  return defaultPipeRefOf(report) ?? null;
 }
 
 /** A call that produced no verdict: its one problem, and the problem's summary. */

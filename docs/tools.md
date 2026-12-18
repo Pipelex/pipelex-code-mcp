@@ -226,6 +226,7 @@ With `reference`, the runner checks that reference, which may be a preset (`$`),
   warnings?: ProblemItem[];        // a valid verdict's advisory findings, one problem item each; absent when none
   errors?: ProblemItem[];          // is_valid false only: the faults, one problem item each
   files_sent?: string[];           // method_dir and files: every file of the tree sent
+  readings?: MethodReadings;       // a valid verdict, and an invalid one from method_dir or files: the mthds package's readings
   problem?: Problem;               // status error only (see Success and verdict discipline)
 }
 ```
@@ -235,6 +236,35 @@ With `reference`, the runner checks that reference, which may be a preset (`$`),
 `main_pipe` is the main pipe's typed signature — what an agent needs to write a call site against a method whose source it never sees (a `method_ref` or `method_id` call), instead of guessing the produced concept. It is present on every valid verdict for which the server settled an effective entry pipe — for a published method, the one its manifest names — pending signatures included. Its absence means no entry pipe was settled, not that the method declares none. Any malformed member omits the whole signature rather than emitting a partial one; the verdict is unaffected. The same thing is rendered as one line of the Markdown summary, `demo.main(document: legal.Contract, notes?: native.Text, tags: native.Text[]) -> analysis.Report[2]` (`?` may be omitted, `[]` a list, `[N]` exactly N).
 
 `output.images` answers "will this method produce pictures?" before anything runs. It lists where images sit inside the produced output, as paths from its root: `$` is the output itself, `$.name` a field of it, `$[]` an element of a list, `$[].name` a field of one — so a top-level `Image` output is `["$"]`, an `Image[]` is `["$[]"]`, and the question is `images.length > 0`. It is read from the MTHDS standard's output-form descriptor, which the capability requests from the API, so it costs nothing at run time. An empty array and an absent member are **different answers**: `[]` means the output was described and holds no image, while absence means nothing described it — unknown, not none. The rendered summary line says it too, as a trailing ` (produces images)`.
+
+`readings` is the method's **default readings**, as the MTHDS standard defines them on its "Default Readings" page: what each step reads as (its `stage`, `task`, `focus` and `stakes`), each method input's `role`, each value's `standing`, and the subject's `thread`. Every reading is `{ value, source }`, and its source says where the word comes from: `{ from: "stated", pipe }` (or `concept`, for a role a concept declares) when a hint the method writes states it, `{ from: "derived", rule }` when no hint does and a named rule of the standard derives it. The workshop computes nothing of them itself: they are the `mthds` package's `defaultReadings` (`mthds/readings`) over the method's `.mthds` texts, relayed in the package's own shape, `MethodReadings`, so the hosted console's `pipelex_draft_validate` carries the same object under the same name. For a method on one step:
+
+```json
+{
+  "standardVersion": "13.0.0",
+  "mainPipe": "probe.echo",
+  "sites": {
+    "probe.echo": {
+      "path": "probe.echo", "parent": null, "pipe": "probe.echo", "pipeType": "PipeLLM",
+      "stage": { "value": "drafting", "source": { "from": "derived", "rule": "stage.writes-main-output" } },
+      "task": { "value": "writing", "source": { "from": "derived", "rule": "task.text-output" } },
+      "focus": { "value": "standard", "source": { "from": "derived", "rule": "focus.standard" } },
+      "stakes": { "value": null, "source": { "from": "derived", "rule": "stakes.unstated" } },
+      "reads": ["input:topic"], "writes": ["probe.echo:text"], "onThread": true
+    }
+  },
+  "pipes": { "probe.echo": { "pipe": "probe.echo", "sites": ["probe.echo"], "stage": { "…": "as on its site" } } },
+  "inputs": [
+    { "name": "topic", "value": "input:topic", "concept": "native.Text",
+      "role": { "value": "subject", "source": { "from": "derived", "rule": "role.first-input" } } }
+  ],
+  "values": { "input:topic": { "…": "…" }, "probe.echo:text": { "…": "…" } },
+  "thread": [ { "value": "input:topic", "source": { "from": "derived", "rule": "thread.subject-input" } } ],
+  "diagnostics": []
+}
+```
+
+Read them to see how the method will be drawn and shown, and correct only a reading that is wrong, by writing the hint that states the right word. Never write a derived reading into the method as a hint: a derived reading follows the method as it changes, and a hint freezes it. The readings are always computed from the texts the verdict judged, and they never change the verdict. A **valid verdict** echoes the `.mthds` texts it validated, so it carries readings whatever the selector, `method_ref` and `method_id` included, read from the entry pipe the verdict names (or from none, with a `missing-main-pipe` warning, when the verdict names none, even if a bundle declares a `main_pipe`); a valid verdict that echoes no text carries none; nothing is downloaded, and a save or a publish landing after the verdict cannot change what they describe. An **invalid verdict** echoes nothing, so it carries readings only for `method_dir` and `files`, whose texts are yours: the package reads whatever it can of them, from the main pipe the folder's `METHODS.toml` names, resolved through its `[exports]` as a run resolves it, else the one `main_pipe` the bundles declare, none when several declare one, and reports what it skipped in `diagnostics`. A TOML error is reported by line and column, never with the line's text. An invalid verdict of a `method_id` or a `method_ref` carries none, since the content a draft or a bare id names may have moved since it was validated. A call that produced no verdict carries none either. A method that reuses pipes can have a tree of sites far larger than its texts: the package stops reading at its own bound on sites or on nesting, and a `readings-truncated` warning in `diagnostics` says where. A method whose `.mthds` texts come to more than 256 KiB gets no readings, and the summary says so in a one-line `## Readings` section. The readings in the answer are bounded to 32 KiB: past that the answer carries a compact form, without `sites` and `values`, and past it again a smaller one, also without `thread` and each pipe's `sites`; either form's `diagnostics` end with a `readings-compacted` warning, and when even the smaller form is too large the readings are left out and the summary says so in a `## Readings` section.
 
 The MCP `content` text is the API's rendered summary, with the signature line appended. The source forms are **mutually exclusive — supply exactly one**. `method_ref` validates a published method by its address (`github.com/<owner>/<repo>[/<selector>][@<tag>]`, e.g. `github.com/Pipelex/methods/documents@v0.1.0`); `method_id` validates a registered method by its catalog id, the content its suffix names (requires an API key, since the catalog is org-scoped). Both are **server pass-throughs**: the selector rides the `/v1/validate` body and the hosted API resolves it — no method source enters the conversation.
 

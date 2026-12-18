@@ -1093,7 +1093,7 @@
     },
     {
       "name": "mthds_validate",
-      "description": "Validate an MTHDS method with the Pipelex API — from its folder on disk passed as method_dir, from submitted files, from a published method's address passed as method_ref, or from a registered method's catalog id (mt_…) passed as method_id. Supply exactly ONE of method_dir / files / method_ref / method_id — never several; for a method on disk, prefer method_dir, which sends the folder's whole tree. Addresses and ids are resolved server-side, so no bundle enters the conversation. A bare id validates the method's latest published version, mt_…@draft its draft (what mthds_save_method wrote) and mt_…@<n> version n; the result says which. A valid verdict carries the main pipe's typed signature (main_pipe): its ref, each declared input with the concept it expects and how many items, and the concept it produces — type a call site from that instead of guessing the shapes of a method you cannot read. A PipeDocGen step finds its template file in the tree sent: method_dir sends it with the rest of the folder, files takes it as a { path } item beside the .mthds file, and a valid verdict's warnings carry what the template check found in it. A method_dir, or files given as { path }, also gets the method's flowchart written beside its files as method-graph.html, a standalone page the user can open in a browser (graph_page: false skips it); the result says where.",
+      "description": "Validate an MTHDS method with the Pipelex API — from its folder on disk passed as method_dir, from submitted files, from a published method's address passed as method_ref, or from a registered method's catalog id (mt_…) passed as method_id. Supply exactly ONE of method_dir / files / method_ref / method_id — never several; for a method on disk, prefer method_dir, which sends the folder's whole tree. Addresses and ids are resolved server-side, so no bundle enters the conversation. A bare id validates the method's latest published version, mt_…@draft its draft (what mthds_save_method wrote) and mt_…@<n> version n; the result says which. A valid verdict carries the main pipe's typed signature (main_pipe): its ref, each declared input with the concept it expects and how many items, and the concept it produces — type a call site from that instead of guessing the shapes of a method you cannot read. A verdict also carries readings (an invalid one only for method_dir and files): each step's stage, task, focus and stakes, each input's role, each value's standing, with its source, stated by a hint or derived by a rule. Correct only a wrong reading, with the hint stating the right word; never write a derived reading into the method as a hint. A PipeDocGen step finds its template file in the tree sent: method_dir sends it with the rest of the folder, files takes it as a { path } item beside the .mthds file, and a valid verdict's warnings carry what the template check found in it. A method_dir, or files given as { path }, also gets the method's flowchart written beside its files as method-graph.html, a standalone page the user can open in a browser (graph_page: false skips it); the result says where.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1516,6 +1516,864 @@
             "items": {
               "type": "string"
             }
+          },
+          "readings": {
+            "type": "object",
+            "properties": {
+              "standardVersion": {
+                "type": "string",
+                "description": "The MTHDS standard version whose rules gave them."
+              },
+              "mainPipe": {
+                "description": "The main pipe they start from, as domain.code; null when none was found.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sites": {
+                "description": "Each place in the tree of pipes the main pipe runs, by site path (domain.code, then step_<n>, branch_<n>, outcome_<key>, default, item): its stage, task, focus and stakes, the pipe run there and the values it reads and writes. Absent in either compact form, sent when the whole readings exceed 32 KiB; a readings-compacted diagnostic then says what was left out.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "stage": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "pipe": {
+                              "type": "string"
+                            },
+                            "concept": {
+                              "type": "string"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "input": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "from"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "source"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    "task": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "pipe": {
+                              "type": "string"
+                            },
+                            "concept": {
+                              "type": "string"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "input": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "from"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "source"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    "focus": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "pipe": {
+                              "type": "string"
+                            },
+                            "concept": {
+                              "type": "string"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "input": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "from"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "source"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    "stakes": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "pipe": {
+                              "type": "string"
+                            },
+                            "concept": {
+                              "type": "string"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "input": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "from"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "source"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "parent": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "pipe": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "pipeType": {
+                      "type": "string"
+                    },
+                    "reads": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "writes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "onThread": {
+                      "type": "boolean"
+                    },
+                    "asOneStep": {
+                      "type": "object",
+                      "properties": {
+                        "stage": {
+                          "type": "object",
+                          "properties": {
+                            "value": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string"
+                                },
+                                "pipe": {
+                                  "type": "string"
+                                },
+                                "concept": {
+                                  "type": "string"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "input": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "additionalProperties": {}
+                        },
+                        "task": {
+                          "type": "object",
+                          "properties": {
+                            "value": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string"
+                                },
+                                "pipe": {
+                                  "type": "string"
+                                },
+                                "concept": {
+                                  "type": "string"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "input": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "additionalProperties": {}
+                        },
+                        "focus": {
+                          "type": "object",
+                          "properties": {
+                            "value": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string"
+                                },
+                                "pipe": {
+                                  "type": "string"
+                                },
+                                "concept": {
+                                  "type": "string"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "input": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "additionalProperties": {}
+                        },
+                        "stakes": {
+                          "type": "object",
+                          "properties": {
+                            "value": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string"
+                                },
+                                "pipe": {
+                                  "type": "string"
+                                },
+                                "concept": {
+                                  "type": "string"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "input": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "stage",
+                        "task",
+                        "focus",
+                        "stakes"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  },
+                  "required": [
+                    "stage",
+                    "task",
+                    "focus",
+                    "stakes",
+                    "path",
+                    "parent",
+                    "pipe",
+                    "pipeType",
+                    "reads",
+                    "writes",
+                    "onThread"
+                  ],
+                  "additionalProperties": {}
+                }
+              },
+              "pipes": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "pipe": {
+                      "type": "string"
+                    },
+                    "sites": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "stage": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "value": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string"
+                                },
+                                "pipe": {
+                                  "type": "string"
+                                },
+                                "concept": {
+                                  "type": "string"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "input": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "additionalProperties": {}
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "task": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "value": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string"
+                                },
+                                "pipe": {
+                                  "type": "string"
+                                },
+                                "concept": {
+                                  "type": "string"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "input": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "additionalProperties": {}
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "focus": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "value": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string"
+                                },
+                                "pipe": {
+                                  "type": "string"
+                                },
+                                "concept": {
+                                  "type": "string"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "input": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "additionalProperties": {}
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "stakes": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "value": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "source": {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string"
+                                },
+                                "pipe": {
+                                  "type": "string"
+                                },
+                                "concept": {
+                                  "type": "string"
+                                },
+                                "rule": {
+                                  "type": "string"
+                                },
+                                "input": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from"
+                              ],
+                              "additionalProperties": {}
+                            }
+                          },
+                          "required": [
+                            "value",
+                            "source"
+                          ],
+                          "additionalProperties": {}
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "pipe",
+                    "stage",
+                    "task",
+                    "focus",
+                    "stakes"
+                  ],
+                  "additionalProperties": {}
+                },
+                "description": "Each pipe by domain.code: its sites, and the reading all its sites share for each key, or null where they differ. Its sites are absent in the smaller compact form, as thread is."
+              },
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    },
+                    "concept": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "role": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "pipe": {
+                              "type": "string"
+                            },
+                            "concept": {
+                              "type": "string"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "input": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "from"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "source"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "value",
+                    "concept",
+                    "role"
+                  ],
+                  "additionalProperties": {}
+                },
+                "description": "Each method input, in the main pipe's order, with its role."
+              },
+              "values": {
+                "description": "Each value by address (input:<name>, <site path>:<name>), with its standing. Absent in either compact form, as sites is.",
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "concept": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "makers": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string"
+                    },
+                    "standing": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "pipe": {
+                              "type": "string"
+                            },
+                            "concept": {
+                              "type": "string"
+                            },
+                            "rule": {
+                              "type": "string"
+                            },
+                            "input": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "from"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "source"
+                      ],
+                      "additionalProperties": {}
+                    },
+                    "onThread": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "name",
+                    "concept",
+                    "makers",
+                    "kind",
+                    "standing",
+                    "onThread"
+                  ],
+                  "additionalProperties": {}
+                }
+              },
+              "thread": {
+                "description": "The values on the subject's thread, each with the rule that puts it there. Absent in the smaller compact form, sent when the first still exceeds 32 KiB.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "source": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "pipe": {
+                          "type": "string"
+                        },
+                        "concept": {
+                          "type": "string"
+                        },
+                        "rule": {
+                          "type": "string"
+                        },
+                        "input": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from"
+                      ],
+                      "additionalProperties": {}
+                    }
+                  },
+                  "required": [
+                    "value",
+                    "source"
+                  ],
+                  "additionalProperties": {}
+                }
+              },
+              "diagnostics": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "severity": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "severity",
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": {}
+                },
+                "description": "What could not be read; the readings cover the rest."
+              }
+            },
+            "required": [
+              "standardVersion",
+              "mainPipe",
+              "pipes",
+              "inputs",
+              "diagnostics"
+            ],
+            "additionalProperties": {},
+            "description": "The method's default readings, computed by the mthds package from its .mthds texts as the MTHDS standard defines them: each step's stage, task, focus and stakes, each input's role, each value's standing and the subject's thread. Every reading is { value, source }: value is the word, null where the rule gives none; source is { from: \"stated\", pipe or concept } for a hint the method writes, or { from: \"derived\", rule } for a rule of the standard, plus input for role.read-alike. Correct only a reading that is wrong, by writing the hint that states the right word; never copy a derived reading into the method as a hint. Read from the texts the verdict judged: on a valid verdict, the ones it echoes, from the entry pipe it names, or from none when it names none; on an invalid one, only for method_dir and files, the caller's own texts. A readings-truncated diagnostic says the package stopped its walk at its own bound on sites or depth. Absent when no verdict was produced, on an invalid verdict of method_ref or method_id, when the .mthds texts exceed 256 KiB, and when even the smaller compact form exceeds 32 KiB."
           },
           "warnings": {
             "description": "A valid verdict's advisory findings, one problem item each, which never change is_valid; absent when there are none. A finding of a PipeDocGen step's template check, such as a field that matches no input, is a pipelex.docgen.template_warning item naming the template and the finding, located at its pipe.",

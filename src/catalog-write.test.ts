@@ -47,6 +47,7 @@ import { localMethodFileResolver } from "./files.js";
 const validReport = {
   is_valid: true,
   bundle_blueprint: { domain: "demo", main_pipe: "main" },
+  default_pipe_ref: "demo.main",
   pipe_io_contracts: {},
   validated_pipes: [],
   pending_signatures: [],
