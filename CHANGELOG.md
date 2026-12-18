@@ -2,7 +2,7 @@
 
 This is the changelog of the workshop, `@pipelex/code-mcp` on npm (`@pipelex/mcp` up to 0.30.0): the MCP server the Pipelex Code plugin runs.
 
-## [Unreleased]
+## [0.32.0] - 2026-12-18
 
 ### Added
 
@@ -10,10 +10,8 @@ This is the changelog of the workshop, `@pipelex/code-mcp` on npm (`@pipelex/mcp
 
 ### Changed
 
-- **An absent `default_pipe_ref` means no entry pipe** (breaking): `mthds_validate` no longer falls back to the bundle blueprint's `main_pipe` when a valid report leaves the field out, which is how the runner reports that it determined none, so a method whose manifest names no `main_pipe` beside a bundle declaring one, or whose bundles each declare one, gets no `main_pipe` signature and no `_meta.main_pipe_ref` instead of naming a pipe a selector-less run would refuse.
-
+- **An absent `default_pipe_ref` means no entry pipe (Breaking)**: `mthds_validate` no longer falls back to the bundle blueprint's `main_pipe` when a valid report leaves the field out, which is how the runner reports that it determined none, so a method whose manifest names no `main_pipe` beside a bundle declaring one, or whose bundles each declare one, gets no `main_pipe` signature and no `_meta.main_pipe_ref` instead of naming a pipe a selector-less run would refuse.
 - **`mthds` 0.47.0**: the workshop now depends on `mthds` `^0.47.0`, for `mthds/readings`, its bounded walk and its reading of the bundles' `main_pipe` as a runner reads it, ahead of the `^0.39.0` line `@pipelex/sdk` 0.79 depends on, so an install carries both until the SDK moves.
-
 - **The README and the host guide install the Pipelex Code plugin, whose server key is `pipelex-code`**: the get-started installs `pipelex-code@pipelex-plugins` on Claude Code and Codex, links `pipelex-code-vibe/` as `pipelex-code` on Mistral Vibe, registers the tools there with `vibe mcp add pipelex-code … @pipelex/code-mcp@latest`, names the Vibe skills `/pipelex-code:<skill>` and logs in with `npx -y @pipelex/code-mcp@latest login`, and the host table below it calls the coding plugin the Pipelex Code plugin. The host registration guide's snippets for Claude Code, Codex, Cursor, Claude Desktop and Mistral Vibe register the workshop under `pipelex-code`, the key the plugin uses, because `pipelex` is the hosted Pipelex MCP's key; a `pipelex` Vibe entry an earlier install or an earlier version of the guide wrote is removed with `vibe mcp remove pipelex`.
 
 ## [0.31.0] - 2026-12-12
