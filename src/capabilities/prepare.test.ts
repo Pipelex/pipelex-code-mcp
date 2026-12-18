@@ -91,13 +91,17 @@ function refusal(
 }
 
 /** The route's refusal of a pipe selection, as the SDK's `prepareInputs` rethrows it. */
-function selectionRefusal(code: string, detail: string): InputPreparationError {
+function selectionRefusal(
+  code: string,
+  detail: string,
+  members: Record<string, unknown> = { location: { field: "pipe_ref" } },
+): InputPreparationError {
   const answer = refusal(422, {
     code,
     title: "The pipe selection was refused",
     detail,
     domain: "input",
-    location: { field: "pipe_ref" },
+    ...members,
   });
   return new InputPreparationError(`Cannot prepare inputs: ${detail}`, {
     cause: answer,
@@ -643,10 +647,11 @@ describe("prepareMthdsInputs — selector-shaped refusals", () => {
     });
   });
 
-  it("relays a pipe selection the route refuses at pipe_ref, even on a by-id request", async () => {
+  it("relays the refusal of a method with no entry pipe, even on a by-id request", async () => {
     const err = selectionRefusal(
-      "request.pipe_ambiguous",
-      "Several domains declare a main_pipe: demo, other.",
+      "request.pipe_unspecified",
+      "The request selects no pipe, and the method gives no main pipe to start from.",
+      { params: { candidates: ["demo.main", "other.main"] } },
     );
 
     const result = await prepareMthdsInputs(
@@ -656,10 +661,10 @@ describe("prepareMthdsInputs — selector-shaped refusals", () => {
 
     expect(result.structuredContent.problem).toEqual(problemOf(err));
     expect(result.structuredContent.problem).toMatchObject({
-      code: "request.pipe_ambiguous",
-      location: { field: "pipe_ref" },
+      code: "request.pipe_unspecified",
+      params: { candidates: ["demo.main", "other.main"] },
     });
-    expect(result.summary).toContain("Several domains declare a main_pipe");
+    expect(result.summary).toContain("The request selects no pipe");
   });
 
   it("relays a paywall (402) as the platform's plan problem, not as connectivity", async () => {

@@ -242,7 +242,7 @@ const validationStructuredContentSchema = z.object({
   main_pipe: mainPipeSignatureSchema
     .optional()
     .describe(
-      "The main pipe's signature: its ref, each declared input with the concept it expects, and the concept it produces. Present on every valid verdict for which the server settled an effective entry pipe — for a published method, the one its manifest names. Absent means no entry pipe was settled, not that the method declares none. Type a call site from this instead of guessing the shapes.",
+      "The main pipe's signature: its ref, each declared input with the concept it expects, and the concept it produces. Present on every valid verdict for which the server settled an effective entry pipe, the one a run naming no pipe starts at. Absent means no entry pipe was settled, not that the method declares none. Type a call site from this instead of guessing the shapes.",
     ),
   graph_page: z
     .object({
@@ -1117,21 +1117,22 @@ function isPresenceMarker(value: unknown): value is PresenceMarker {
  * when nothing settles one.
  *
  * The server's own `default_pipe_ref` is the answer: it is the only
- * signal that knows a `method_ref` package's manifest (`METHODS.toml`), whose
- * `main_pipe` outranks the bundle-level declaration on the run and build
- * routes, so a package where the two differ would otherwise get a signature
- * typing a call site `mthds_run` will not run.
+ * signal that knows the method's manifest. In a method with a `METHODS.toml`
+ * at its root, the manifest's `main_pipe` alone decides, the pipe of that code
+ * in a domain that exports it, and the one its bundles declare counts only in
+ * a method with no manifest, so a method where the two differ would otherwise
+ * get a signature typing a call site `mthds_run` will not run.
  *
  * The field is the whole signal, and the blueprint is never consulted behind it:
  *
  * - a non-empty string is the stated default;
  * - its absence, which is how the runner says it determined **no** default
- *   (it drops an unset member from the body rather than sending `null`: no
- *   `main_pipe` anywhere, a manifest naming none while a bundle declares one,
- *   several bundles each declaring one, or a manifest naming a pipe the closure
- *   does not declare or declares in several domains), is exactly when a
- *   selector-less `mthds_run` would fail to resolve one too, so no signature is
- *   typed then;
+ *   (it drops an unset member from the body rather than sending `null`: a
+ *   manifest naming no `main_pipe`, whatever its bundles declare, a manifest
+ *   naming a pipe that no domain exporting it defines, or that several of them
+ *   do, or, with no manifest, bundles declaring none or several), is exactly
+ *   when a selector-less `mthds_run` would fail to resolve one too, so no
+ *   signature is typed then;
  * - `null`, or any other value the field carries, reads the same way.
  */
 export function defaultPipeRefOf(report: PipelexValidationReport): string | undefined {

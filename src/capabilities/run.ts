@@ -131,7 +131,7 @@ export const mthdsRunInputSchema = {
     .string()
     .optional()
     .describe(
-      `The pipe to run, as a qualified domain.pipe_code — the same value ${WORKSHOP_TOOL_NAMES.inputsTemplate} and ${WORKSHOP_TOOL_NAMES.prepareInputs} take as pipe_ref (the name mirrors each route: the run routes say pipe_code, the build routes say pipe_ref). Omit to run the bundle's declared main pipe (for a method_ref, the manifest's main_pipe).`,
+      `The pipe to run, as a qualified domain.pipe_code — the same value ${WORKSHOP_TOOL_NAMES.inputsTemplate} and ${WORKSHOP_TOOL_NAMES.prepareInputs} take as pipe_ref (the name mirrors each route: the run routes say pipe_code, the build routes say pipe_ref). Omit to run the method's entry pipe, its main_pipe.`,
     ),
   inputs: z
     .record(z.string(), z.unknown())
@@ -581,7 +581,7 @@ export function validateRunRequest(input: ResolvedRunRequest): Problem[] {
         "pipe_code",
         "empty",
         "pipe_code must not be empty when supplied.",
-        "Pass the code of a pipe defined in the submitted bundle, or omit pipe_code to run the bundle's main pipe.",
+        "Pass a qualified domain.pipe_code, or omit pipe_code to run the method's entry pipe.",
       ),
     );
   }

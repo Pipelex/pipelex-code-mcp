@@ -41,10 +41,10 @@ const SERVES_SELECTORS = await apiAdvertisesExtension("method_ref");
 const fixtureFiles = [{ content: FIXTURE_BUNDLE, uri: FIXTURE_BUNDLE_URI }];
 
 /**
- * Two bundles whose domains each declare a `main_pipe`, so a request naming no
- * pipe has several entry pipes to choose from and the route refuses to choose.
+ * Two bundles that each declare a `main_pipe`, with no manifest, so the method
+ * has no entry pipe and the route refuses a request naming no pipe.
  */
-const TWO_ENTRY_PIPES_FILES = ["mcp_e2e_first", "mcp_e2e_second"].map((domain) => ({
+const TWO_MAIN_PIPES_FILES = ["mcp_e2e_first", "mcp_e2e_second"].map((domain) => ({
   content: FIXTURE_BUNDLE.replace(/mcp_e2e_fixture/g, domain),
   uri: `e2e/${domain}.mthds`,
 }));
@@ -132,14 +132,14 @@ describe("mthds_inputs_template (live)", () => {
     expect(JSON.stringify(problem)).toContain("no_such_pipe");
   });
 
-  it("relays the refusal of a method with several entry pipes, then projects the one named", async () => {
-    const refused = await buildMthdsInputs({ files: TWO_ENTRY_PIPES_FILES }, context);
+  it("relays the refusal of a method with no entry pipe, then projects the pipe named", async () => {
+    const refused = await buildMthdsInputs({ files: TWO_MAIN_PIPES_FILES }, context);
 
     expect(refused.structuredContent.status).toBe("error");
     expect(refused.structuredContent.problem).toMatchObject({ domain: "input", retry: "no" });
 
     const named = await buildMthdsInputs(
-      { files: TWO_ENTRY_PIPES_FILES, pipe_ref: "mcp_e2e_second.name_one_word" },
+      { files: TWO_MAIN_PIPES_FILES, pipe_ref: "mcp_e2e_second.name_one_word" },
       context,
     );
     expect(named.structuredContent.status).toBe("ok");

@@ -222,10 +222,11 @@ export interface ReadingsSourceFile {
  * A method's readings from its tree: its `.mthds` files in tree path order,
  * read from the main pipe its root `METHODS.toml` names, which the package
  * resolves as a runner does (no entry, with a diagnostic, where a run would be
- * refused), else from the one `main_pipe` its bundles declare (none, with an
- * `ambiguous-main-pipe` error, when several do), as the `mthds readings`
- * command reads a folder; or, past {@link READINGS_SOURCE_CAP}, the size of the
- * texts it did not read. `undefined` when the tree holds no `.mthds` file,
+ * refused), or, in a tree with no manifest, from the one `main_pipe` its
+ * bundles declare (none, with an `ambiguous-main-pipe` error, when several do),
+ * as the `mthds readings` command reads a folder; or, past
+ * {@link READINGS_SOURCE_CAP}, the size of the texts it did not read.
+ * `undefined` when the tree holds no `.mthds` file,
  * when the package throws, which it should never do, or when its answer does
  * not match the output schema: the readings are presentation, and their
  * absence never costs the verdict.

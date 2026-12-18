@@ -224,12 +224,7 @@ async function readAdvertisedExtensions(): Promise<Set<string>> {
  *
  * One address, shared, because three suites submit it and a tag bump that
  * reached two of them would be worse than no pin at all. A tag rather than a
- * branch because the address grammar accepts nothing else, and a package
- * whose BUNDLE declares `main_pipe` so a template-by-address leg exercises the
- * projection rather than the deployment (a package declaring it only in
- * `METHODS.toml` — `documents@v0.1.0` — is refused a template by a deployment
- * whose pin predates the `pipelex-api` change that taught the build routes to
- * read the manifest; `L-260902-3b8971` moves that pin).
+ * branch because the address grammar accepts nothing else.
  *
  * NOT usable from a leg that resolves through `/v1/validate`: this package
  * ships `text_stats_funcs.py`, and that route's address path applies the
@@ -271,7 +266,7 @@ export const PYTHON_FREE_METHOD_REF = "github.com/Pipelex/methods/documents@v0.1
 /** The commit {@link PUBLISHED_METHOD_TAG} points at — a tag resolves to it, and a run says so. */
 export const PUBLISHED_METHOD_COMMIT = "e849588af7423a1847ef0931a1c18b4436ad109d";
 
-/** The pipe this package's bundle declares, qualified. */
+/** This package's entry pipe, the `main_pipe` of its manifest, qualified. */
 export const PUBLISHED_METHOD_PIPE_REF = "text_stats.analyze_text";
 
 /** The one input that pipe declares. */
