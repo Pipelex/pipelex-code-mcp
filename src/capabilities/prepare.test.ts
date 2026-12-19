@@ -921,6 +921,8 @@ describe("prepareMthdsInputs — what the uploads are recorded as", () => {
         { baseUrl: DEFAULT_API_URL, client },
       );
 
+      // The id itself, expanded into nothing, and no other member beside it.
+      expect(captured[0], String(kind)).toEqual({ method_id: "mt_123", inputs: {} });
       expect(captured[0], String(kind)).not.toHaveProperty("upload");
       expect(captured[0], String(kind)).not.toHaveProperty("allowUploads");
       expect(result.structuredContent.status).toBe("ok");

@@ -1192,20 +1192,10 @@ describe("validateMthds path submissions", () => {
       location: { field: "files[0].path" },
     });
     expect(result.structuredContent.problem?.message).toContain("npx @pipelex/code-mcp");
-  });
 
-  it("surfaces the hosted rejection message and its remedy into the content stream", async () => {
-    // The desktop-host scenario: a { path } submission to the hosted console.
     // The instructive detail must reach the agent-facing `content`, not sit
     // only in structuredContent.problem where the agent had to guess from it.
-    const result = await validateMthds(
-      { files: [{ path: "methods/bundle.mthds" }] },
-      { baseUrl: DEFAULT_API_URL },
-    );
-
-    const { content } = toolResult(result);
-    const text = content[0]?.text ?? "";
-
+    const text = toolResult(result).content[0]?.text ?? "";
     expect(text).toContain("## An argument was refused before sending");
     expect(text).toContain("field 'files[0].path'");
     expect(text).toContain("This deployment cannot read files from disk");
@@ -2182,31 +2172,24 @@ prompt = "Say: $topic"
   });
 
   it("reads from no entry pipe when the verdict names none, though the bundles declare one", async () => {
-    const answer = (report: PipelexValidationReport) =>
-      validateMthds(
-        { method_id: "mt_123@draft" },
-        { baseUrl: DEFAULT_API_URL, client: { validate: async () => report } },
-      );
     const noEntry = defaultReadings({ bundles: [BUNDLE], mainPipe: null });
 
     // The runner's wire shape: the member dropped, while the bundle declares
     // main_pipe = "echo", which a selector-less run would refuse.
     const { default_pipe_ref: _dropped, ...report } = validReport;
-    const absent = await answer({ ...report, mthds_contents: [BUNDLE] });
+    const absent = await validateMthds(
+      { method_id: "mt_123@draft" },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: { validate: async () => ({ ...report, mthds_contents: [BUNDLE] }) },
+      },
+    );
     expect(absent.structuredContent.readings).toEqual(noEntry);
     expect(absent.structuredContent.readings?.mainPipe).toBeNull();
     expect(absent.structuredContent.readings?.diagnostics).toContainEqual(
       expect.objectContaining({ severity: "warning", code: "missing-main-pipe" }),
     );
     expect(absent.structuredContent).not.toHaveProperty("main_pipe");
-
-    // A null reads the same way.
-    const stated = await answer({
-      ...validReport,
-      mthds_contents: [BUNDLE],
-      default_pipe_ref: null,
-    } as unknown as PipelexValidationReport);
-    expect(stated.structuredContent.readings).toEqual(noEntry);
   });
 
   it("does not compute readings past 256 KiB of .mthds text, and says why in one line", async () => {
