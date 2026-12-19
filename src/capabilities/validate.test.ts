@@ -988,10 +988,15 @@ describe("effective entry pipe", () => {
   });
 
   it("omits the signature when the server states no default, blueprint or not", () => {
-    // `null` is the server saying it determined no entry pipe — a manifest
-    // naming no `main_pipe`, say. A selector-less run would fail to resolve
-    // one too, so the blueprint must not be consulted behind it.
-    const result = validationResult({ ...divergingReport, default_pipe_ref: null });
+    // `null`, which the runner never writes, reads as no entry pipe. A
+    // selector-less run would fail to resolve one too, so the blueprint must
+    // not be consulted behind it.
+    // Cast because the SDK types the field a string or absent, and a null could
+    // still arrive on the wire.
+    const result = validationResult({
+      ...divergingReport,
+      default_pipe_ref: null,
+    } as unknown as PipelexValidationReport);
 
     expect(result.mainPipeRef).toBeUndefined();
     expect(result.structuredContent.main_pipe).toBeUndefined();
@@ -2378,7 +2383,7 @@ prompt = "Say: $topic"
       ...validReport,
       mthds_contents: [BUNDLE],
       default_pipe_ref: null,
-    });
+    } as unknown as PipelexValidationReport);
     expect(stated.structuredContent.readings).toEqual(noEntry);
   });
 
