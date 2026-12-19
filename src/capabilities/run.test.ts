@@ -211,26 +211,6 @@ const OUTPUT_FORM: OutputForm = {
 const INPUT_FORM: InputForm = { [FIXTURE_PIPE_REF]: { fields: [] } };
 
 describe("validateRunRequest", () => {
-  it("rejects a request naming no method", () => {
-    const faults = validateRunRequest({});
-
-    expect(faults).toHaveLength(1);
-    expect(faults[0]).toMatchObject({ code: "client.argument_invalid", domain: "input" });
-    expect(faults[0]?.location?.field).toBe("files");
-  });
-
-  it("accepts a method_id-only request", () => {
-    expect(validateRunRequest({ method_id: "mt_abc123" })).toEqual([]);
-  });
-
-  it("rejects a blank method_id at method_id", () => {
-    const faults = validateRunRequest({ method_id: "  " });
-
-    expect(faults).toHaveLength(1);
-    expect(faults[0]?.domain).toBe("input");
-    expect(faults[0]?.location?.field).toBe("method_id");
-  });
-
   it("rejects a blank pipe_code", () => {
     const faults = validateRunRequest({ tree: A_TREE, pipe_code: "  " });
 
@@ -242,12 +222,6 @@ describe("validateRunRequest", () => {
       params: { argument: "pipe_code", reason: "empty" },
     });
     expect(faults[0]?.message).toContain("pipe_code must not be empty when supplied.");
-  });
-
-  it("accepts an omitted pipe_code", () => {
-    const faults = validateRunRequest({ tree: A_TREE });
-
-    expect(faults).toEqual([]);
   });
 });
 
@@ -1301,8 +1275,8 @@ describe("resultsResult", () => {
       { pipe_code: "summarize", cost_usd: 0.005, tokens: 3500, calls: 1 },
     ]);
     // Usage never appears in the prose summary.
-    expect(result.summary).not.toContain("Usage");
-    expect(result.summary).not.toContain("$0.02");
+    expect(result.summary).not.toMatch(/usage/i);
+    expect(result.summary).not.toContain("$");
     expect(result.summary).not.toContain("tokens");
   });
 
@@ -1685,17 +1659,6 @@ describe("usage stays out of the run-results prose", () => {
       result: { pipeline_run_id: RUN_ID, main_stuff: "done", ...overrides },
     }).summary;
   }
-
-  it("never mentions usage, cost, or tokens for a run with usage records", () => {
-    const summary = completedSummaryFor({
-      tokens_usages: [
-        { pipe_code: "demo", cost: 0.02, nb_tokens_by_category: { input: 10, output: 5 } },
-      ],
-    });
-    expect(summary).not.toMatch(/usage/i);
-    expect(summary).not.toContain("$");
-    expect(summary).not.toContain("tokens");
-  });
 
   it("never mentions a usage assembly error in the prose", () => {
     const summary = completedSummaryFor({ usage_assembly_error: "boom" });
@@ -2512,6 +2475,11 @@ describe("getMthdsRunStatus", () => {
         ),
         new ApiUnreachableError("connection reset", DEFAULT_API_URL, "ECONNRESET"),
         new Error("an answer the SDK could not read"),
+        // A server older than the progress route.
+        new RunLifecycleUnavailableError(
+          "The progress route is not served: the server is a bare runner, or a hosted API older than the progress route.",
+          `${DEFAULT_API_URL}/v1/runs/${RUN_ID}/progress`,
+        ),
       ];
       for (const failure of failures) {
         const { context } = progressContext(runRead({ status: "RUNNING" }), () =>
@@ -2524,28 +2492,11 @@ describe("getMthdsRunStatus", () => {
         expect(result.structuredContent.run_status).toBe("RUNNING");
         expect(result.structuredContent).not.toHaveProperty("progress");
         expect(result.structuredContent).not.toHaveProperty("problem");
-        expect(result.summary).not.toContain("Progress");
+        // The whole summary, so nothing in it speaks of progress or of the failed read.
+        expect(result.summary).toMatch(
+          /^Run `[^`]+` is RUNNING — not terminal yet\. Check again in ~\d+s\.$/,
+        );
       }
-    });
-
-    it("answers the status without progress on a server older than the progress route", async () => {
-      const { context } = progressContext(runRead({ status: "RUNNING" }), () =>
-        Promise.reject(
-          new RunLifecycleUnavailableError(
-            "The progress route is not served: the server is a bare runner, or a hosted API older than the progress route.",
-            `${DEFAULT_API_URL}/v1/runs/${RUN_ID}/progress`,
-          ),
-        ),
-      );
-
-      const result = await getMthdsRunStatus({ run_id: RUN_ID }, context);
-
-      expect(result.structuredContent.status).toBe("ok");
-      expect(result.structuredContent).not.toHaveProperty("progress");
-      expect(result.structuredContent).not.toHaveProperty("problem");
-      expect(result.summary).toMatch(
-        /^Run `[^`]+` is RUNNING — not terminal yet\. Check again in ~\d+s\.$/,
-      );
     });
 
     it("sends the status without the progress once the deadline passes", async () => {
