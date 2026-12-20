@@ -564,7 +564,7 @@ function prepareWithUpload(
   return client.prepareInputs({ ...base, method_id: envelope.selector.method_id });
 }
 
-export function validatePrepareInputsRequest(input: ResolvedPrepareRequest): Problem[] {
+function validatePrepareInputsRequest(input: ResolvedPrepareRequest): Problem[] {
   const faults = validateMethodSelectorRequest(input.tree !== undefined, input, {
     rule: "one_selector",
   });

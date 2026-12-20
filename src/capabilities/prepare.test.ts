@@ -21,12 +21,7 @@ import {
 } from "@pipelex/sdk";
 import type { PrepareInputsRequest, PreparedInputs } from "@pipelex/sdk";
 
-import {
-  prepareInputsResult,
-  prepareInputsToolResult,
-  prepareMthdsInputs,
-  validatePrepareInputsRequest,
-} from "./prepare.js";
+import { prepareInputsResult, prepareInputsToolResult, prepareMthdsInputs } from "./prepare.js";
 import {
   LEGACY_LINK_FILE_NAME,
   LEGACY_LINK_MOVE,
@@ -36,14 +31,6 @@ import {
 import { listMthdsFiles } from "./org-files.js";
 import { comparableRequest, fakeMethodResolver } from "./method-tree-fixtures.js";
 import { DEFAULT_API_URL, problemOf, SECRET_REASON } from "./shared.js";
-import type { MethodTreeToSend } from "./shared.js";
-
-/** A tree in hand, for the request checks, which only ask whether one is there. */
-const A_TREE: MethodTreeToSend = {
-  source: { files: [], digest: "", readFile: () => Promise.reject(new Error("never read")) },
-  files: [],
-  fromFolder: false,
-};
 
 /** Fake arm for tests whose request must never reach the SDK. */
 const prepareInputsNotCalled = {
@@ -180,43 +167,6 @@ describe("prepareInputsToolResult", () => {
     });
 
     expect(toolResult.isError).toBe(true);
-  });
-});
-
-describe("validatePrepareInputsRequest", () => {
-  it.each([
-    ["a bare pipe_code", "extract", "not_qualified", 'got the bare "extract"'],
-    [
-      "a dependency package's pipe",
-      "alias->docs.extract",
-      "dependency_pipe",
-      "names a dependency package's pipe",
-    ],
-  ])(
-    "refuses %s at pipe_ref, as the SDK would before sending",
-    (_label, pipeRef, why, sentence) => {
-      const faults = validatePrepareInputsRequest({ tree: A_TREE, pipe_ref: pipeRef, inputs: {} });
-
-      expect(faults).toEqual([
-        expect.objectContaining({
-          code: "client.argument_invalid",
-          domain: "input",
-          retry: "no",
-          params: { argument: "pipe_ref", reason: why },
-          location: { field: "pipe_ref" },
-        }),
-      ]);
-      expect(faults[0]?.message).toContain(sentence);
-      expect(
-        validatePrepareInputsRequest({ tree: A_TREE, pipe_ref: "docs.extract", inputs: {} }),
-      ).toEqual([]);
-    },
-  );
-
-  it("rejects a blank pipe_ref", () => {
-    const faults = validatePrepareInputsRequest({ tree: A_TREE, pipe_ref: "  ", inputs: {} });
-    expect(faults.map((fault) => fault.location?.field)).toEqual(["pipe_ref"]);
-    expect(faults[0]?.params).toEqual({ argument: "pipe_ref", reason: "empty" });
   });
 });
 
@@ -418,24 +368,6 @@ describe("prepareMthdsInputs — the SDK upload walk", () => {
     expect(result.summary).not.toMatch(/unreachable/i);
   });
 
-  it("relays a pipe refusal the SDK makes before sending as its own problem, at pipe_ref", async () => {
-    const err = selectionRefusal(
-      "request.pipe_not_found",
-      "No pipe 'demo.summarize' in the closure.",
-    );
-
-    const result = await prepareMthdsInputs(
-      { files, inputs: {} },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.is_valid).toBe(false);
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem?.location?.field).toBe("pipe_ref");
-    expect(result.structuredContent).not.toHaveProperty("errors");
-  });
-
   it.each([
     ["files", { files }],
     ["method_ref", { method_ref: PUBLISHED_REF }],
@@ -472,65 +404,100 @@ describe("prepareMthdsInputs — the SDK upload walk", () => {
   );
 });
 describe("prepareMthdsInputs — selector-shaped refusals", () => {
-  it("relays an address the runner refuses as its problem, unchanged", async () => {
-    const err = refusal(404, {
-      code: "method.not_found",
-      title: "The method was not found",
-      detail: "No MTHDS package in the repository matches the address.",
-      domain: "input",
-    });
+  it.each([
+    [
+      "an address holding no package",
+      {
+        input: { method_ref: "github.com/Pipelex/methods/nope@v9" },
+        status: 404,
+        problem: {
+          code: "method.not_found",
+          title: "The method was not found",
+          detail: "No MTHDS package in the repository matches the address.",
+          domain: "input",
+        },
+      },
+    ],
+    [
+      "a malformed address, at method_ref",
+      {
+        input: { method_ref: "not-an-address" },
+        status: 422,
+        problem: {
+          code: "request.invalid",
+          title: "The request was refused",
+          detail: "method_ref is not an address: not-an-address.",
+          domain: "input",
+          location: { field: "method_ref" },
+        },
+      },
+    ],
+    [
+      "an unknown method id, at method_id",
+      {
+        input: { method_id: "mt_missing" },
+        status: 404,
+        problem: {
+          code: "pipelex.catalog.not_found",
+          title: "Method not found",
+          detail: "No method mt_missing belongs to this organization.",
+          domain: "input",
+          location: { field: "method_id" },
+        },
+      },
+    ],
+    [
+      "a stored method with no source, at method_id",
+      {
+        input: { method_id: "mt_empty" },
+        status: 422,
+        problem: {
+          code: "request.invalid",
+          title: "The request was refused",
+          detail: "The stored method has no MTHDS source.",
+          domain: "input",
+          location: { field: "method_id" },
+        },
+      },
+    ],
+    [
+      "a paywall (402), as the plan's and not as connectivity",
+      {
+        input: { method_id: "mt_123" },
+        status: 402,
+        problem: {
+          code: "pipelex.billing.plan_limit",
+          title: "The organization's plan does not cover this call",
+          detail: "Preparing inputs for a saved method needs a plan that includes the catalog.",
+          domain: "account",
+          next_step: {
+            kind: "contact_owner",
+            detail: "Ask the organization's owner to change its plan.",
+          },
+        },
+      },
+    ],
+  ])(
+    "relays the runner's or the platform's refusal unchanged: %s",
+    async (_label, { input, status, problem }) => {
+      const err = refusal(status, problem);
 
-    const result = await prepareMthdsInputs(
-      { method_ref: "github.com/Pipelex/methods/nope@v9", inputs: {} },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
+      const result = await prepareMthdsInputs(
+        { ...input, inputs: {} },
+        { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
+      );
 
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "method.not_found",
-      domain: "input",
-      request_id: "req_404",
-    });
-  });
-
-  it("relays a malformed address as the runner's request.invalid at method_ref", async () => {
-    const err = refusal(422, {
-      code: "request.invalid",
-      title: "The request was refused",
-      detail: "method_ref is not an address: not-an-address.",
-      domain: "input",
-      location: { field: "method_ref" },
-    });
-
-    const result = await prepareMthdsInputs(
-      { method_ref: "not-an-address", inputs: {} },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
-
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem?.location?.field).toBe("method_ref");
-  });
-
-  it("relays an unknown method id as the platform's problem, unchanged", async () => {
-    const err = refusal(404, {
-      code: "pipelex.catalog.not_found",
-      title: "Method not found",
-      detail: "No method mt_missing belongs to this organization.",
-      domain: "input",
-      location: { field: "method_id" },
-    });
-
-    const result = await prepareMthdsInputs(
-      { method_id: "mt_missing", inputs: {} },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
-
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "pipelex.catalog.not_found",
-      location: { field: "method_id" },
-    });
-  });
+      expect(result.structuredContent.status).toBe("error");
+      expect(result.structuredContent.problem).toEqual(problemOf(err));
+      expect(result.structuredContent.problem).toMatchObject({
+        ...problem,
+        request_id: `req_${status}`,
+      });
+      expect(result.summary).toContain(`## ${problem.title}`);
+      expect(result.summary).toContain(problem.detail);
+      expect(result.summary).not.toMatch(/unreachable/);
+    },
+  );
 
   // A runner too old to serve `/v1/pipe-io` answers a bare 404, which the SDK
   // reads as the deployment's missing route, never as the method named.
@@ -558,84 +525,54 @@ describe("prepareMthdsInputs — selector-shaped refusals", () => {
     });
   }
 
-  it("relays a source-less stored method as the route's 422, unchanged", async () => {
-    // The fail-fast EmptyMethodSourceError went out with the client-side
-    // expansion; a source-less method now surfaces from the route itself.
-    const err = refusal(422, {
-      code: "request.invalid",
-      title: "The request was refused",
-      detail: "The stored method has no MTHDS source.",
-      domain: "input",
-      location: { field: "method_id" },
-    });
-
-    const result = await prepareMthdsInputs(
-      { method_id: "mt_empty", inputs: {} },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
-
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.summary).toContain("The stored method has no MTHDS source.");
-  });
-
-  it("relays a pipe selection the route refuses at pipe_ref, even on a by-ref request", async () => {
-    // The address is not the problem and is not named as one: the route's own
-    // problem locates the refusal at pipe_ref.
-    const err = selectionRefusal("request.pipe_not_found", "No pipe 'demo.nope' in the closure.");
-
-    const result = await prepareMthdsInputs(
-      { method_ref: PUBLISHED_REF, pipe_ref: "demo.nope", inputs: {} },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
-
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "request.pipe_not_found",
-      location: { field: "pipe_ref" },
-    });
-  });
-
-  it("relays the refusal of a method with no entry pipe, even on a by-id request", async () => {
-    const err = selectionRefusal(
-      "request.pipe_unspecified",
-      "The request selects no pipe, and the method gives no main pipe to start from.",
-      { params: { candidates: ["demo.main", "other.main"] } },
-    );
-
-    const result = await prepareMthdsInputs(
-      { method_id: "mt_123", inputs: {} },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
-
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "request.pipe_unspecified",
-      params: { candidates: ["demo.main", "other.main"] },
-    });
-    expect(result.summary).toContain("The request selects no pipe");
-  });
-
-  it("relays a paywall (402) as the platform's plan problem, not as connectivity", async () => {
-    const err = refusal(402, {
-      code: "pipelex.billing.plan_limit",
-      title: "The organization's plan does not cover this call",
-      detail: "Preparing inputs for a saved method needs a plan that includes the catalog.",
-      domain: "account",
-      next_step: {
-        kind: "contact_owner",
-        detail: "Ask the organization's owner to change its plan.",
+  // The selector is not the problem and is not named as one: the route's own
+  // problem says which pipe, or which candidates.
+  it.each([
+    [
+      "files, a pipe the method lacks",
+      {
+        input: { files },
+        code: "request.pipe_not_found",
+        detail: "No pipe 'demo.summarize' in the closure.",
+        members: { location: { field: "pipe_ref" } },
       },
-    });
+    ],
+    [
+      "method_ref, a pipe the method lacks",
+      {
+        input: { method_ref: PUBLISHED_REF, pipe_ref: "demo.nope" },
+        code: "request.pipe_not_found",
+        detail: "No pipe 'demo.nope' in the closure.",
+        members: { location: { field: "pipe_ref" } },
+      },
+    ],
+    [
+      "method_id, a method with no entry pipe",
+      {
+        input: { method_id: "mt_123" },
+        code: "request.pipe_unspecified",
+        detail: "The request selects no pipe, and the method gives no main pipe to start from.",
+        members: { params: { candidates: ["demo.main", "other.main"] } },
+      },
+    ],
+  ])(
+    "relays a refused pipe selection as the route's own problem (%s)",
+    async (_label, { input, code, detail, members }) => {
+      const err = selectionRefusal(code, detail, members);
 
-    const result = await prepareMthdsInputs(
-      { method_id: "mt_123", inputs: {} },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
+      const result = await prepareMthdsInputs(
+        { ...input, inputs: {} },
+        { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
+      );
 
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.summary).toContain("## The organization's plan does not cover this call");
-    expect(result.summary).not.toMatch(/unreachable/);
-  });
+      expect(result.structuredContent.status).toBe("error");
+      expect(result.structuredContent.is_valid).toBe(false);
+      expect(result.structuredContent.problem).toEqual(problemOf(err));
+      expect(result.structuredContent.problem).toMatchObject({ code, ...members });
+      expect(result.structuredContent).not.toHaveProperty("errors");
+      expect(result.summary).toContain(detail);
+    },
+  );
 });
 describe("prepareMthdsInputs — request shape and transport", () => {
   const noClientLeg = prepareInputsNotCalled;
@@ -837,25 +774,40 @@ describe("prepareMthdsInputs — request shape and transport", () => {
     expect(refused.structuredContent).not.toHaveProperty("files_sent");
   });
 
-  it.each([["extract"], ["alias->docs.extract"]])(
-    "refuses the pipe_ref %s before the folder's files are sent, listing none",
-    async (pipeRef) => {
-      const prepare = vi.fn((_request: PrepareInputsRequest): Promise<PreparedInputs> => {
-        throw new Error("no request expected");
-      });
+  it.each([
+    ["extract", "not_qualified", 'got the bare "extract"'],
+    ["alias->docs.extract", "dependency_pipe", "names a dependency package's pipe"],
+    ["  ", "empty", "pipe_ref must not be empty when supplied."],
+  ])(
+    "refuses the pipe_ref '%s' (%s) before a folder's or a list's files are sent, listing none",
+    async (pipeRef, reason, sentence) => {
+      for (const selector of [{ method_dir: "methods" }, { files }]) {
+        const prepare = vi.fn((_request: PrepareInputsRequest): Promise<PreparedInputs> => {
+          throw new Error("no request expected");
+        });
 
-      const result = await prepareMthdsInputs(
-        { method_dir: "methods", pipe_ref: pipeRef, inputs: {} },
-        { baseUrl: DEFAULT_API_URL, resolver: methodFolderResolver(), client: uploadWith(prepare) },
-      );
+        const result = await prepareMthdsInputs(
+          { ...selector, pipe_ref: pipeRef, inputs: {} },
+          {
+            baseUrl: DEFAULT_API_URL,
+            resolver: methodFolderResolver(),
+            client: uploadWith(prepare),
+          },
+        );
 
-      expect(result.structuredContent.status).toBe("error");
-      expect(result.structuredContent.problem).toMatchObject({
-        code: "client.argument_invalid",
-        location: { field: "pipe_ref" },
-      });
-      expect(result.structuredContent).not.toHaveProperty("files_sent");
-      expect(prepare).not.toHaveBeenCalled();
+        const source = Object.keys(selector)[0];
+        expect(result.structuredContent.status, source).toBe("error");
+        expect(result.structuredContent.problem, source).toMatchObject({
+          code: "client.argument_invalid",
+          domain: "input",
+          retry: "no",
+          params: { argument: "pipe_ref", reason },
+          location: { field: "pipe_ref" },
+        });
+        expect(result.structuredContent.problem?.message, source).toContain(sentence);
+        expect(result.structuredContent, source).not.toHaveProperty("files_sent");
+        expect(prepare, source).not.toHaveBeenCalled();
+      }
     },
   );
 });

@@ -568,7 +568,7 @@ export function buildRunContext(env = process.env): RunContext {
 }
 
 /** Request-shape checks on the mthds_run input, after `{ path }` resolution. */
-export function validateRunRequest(input: ResolvedRunRequest): Problem[] {
+function validateRunRequest(input: ResolvedRunRequest): Problem[] {
   // The run rule: files + method_id is a legal pair (linkage), while
   // method_ref pairs with nothing — see SPEC.md → Method Selectors.
   const errors = validateMethodSelectorRequest(input.tree !== undefined, input, {

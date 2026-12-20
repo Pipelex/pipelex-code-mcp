@@ -129,14 +129,20 @@ describe("readingsOfTree", () => {
   });
 
   it("reads the .mthds files only, in the order given, which is tree path order", () => {
+    // Declares the same pipe over another input, and no main pipe to compete.
+    const second = ECHO_BUNDLE.replace('main_pipe = "echo"\n', "")
+      .replace("topic = ", "note = ")
+      .replace("$topic", "$note");
     const readings = readingsOfTree([
       file("a/first.mthds", ECHO_BUNDLE),
       file("notes.md", "not a bundle"),
-      file("b/second.mthds", ECHO_BUNDLE),
+      file("b/second.mthds", second),
     ]);
 
-    // The second declaration of one pipe is a duplicate, the first kept.
-    expect(readings?.diagnostics.map((d) => d.code)).toContain("duplicate-pipe");
+    // The second declaration of one pipe is a duplicate, the first kept, and
+    // nothing is said of `notes.md`, which no one read as a bundle.
+    expect(readings?.diagnostics.map((d) => d.code)).toEqual(["duplicate-pipe"]);
+    expect(readings?.inputs.map((input) => input.name)).toEqual(["topic"]);
   });
 
   it("reads from no main pipe when several bundles declare one and no manifest settles it", () => {
