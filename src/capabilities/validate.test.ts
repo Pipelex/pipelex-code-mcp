@@ -185,18 +185,6 @@ describe("validationResult", () => {
     expect(result.structuredContent).not.toHaveProperty("rendered_markdown");
   });
 
-  it("settles no entry pipe when the report leaves default_pipe_ref out, whatever the blueprint declares", () => {
-    // The runner's wire shape for "no entry pipe": the member dropped, not null.
-    const { default_pipe_ref: _dropped, ...report } = validReport;
-    expect(report.bundle_blueprint).toEqual({ domain: "demo", main_pipe: "main" });
-    const result = validationResult(report);
-
-    expect(result.mainPipeRef).toBeUndefined();
-    // No entry omits the signature rather than typing a pipe a run would refuse.
-    expect(result.structuredContent.main_pipe).toBeUndefined();
-    expect(result.summary).toBe("# Valid");
-  });
-
   it("projects pending signatures as valid but not runnable", () => {
     const result = validationResult(pendingReport);
 
@@ -579,13 +567,6 @@ describe("main pipe signature", () => {
 
 describe("the produces-images signal", () => {
   describe("imageFieldPaths", () => {
-    it("reads a top-level image as the output's own root", () => {
-      expect(imageFieldPaths({ name: "output", kind: "image", required: true })).toEqual({
-        paths: ["$"],
-        complete: true,
-      });
-    });
-
     it("reads a plural image output through the descriptor's own list wrap", () => {
       // The plural wrap is performed on the descriptor, so the walk never
       // consults the contract's multiplicity for it.
@@ -869,24 +850,6 @@ describe("effective entry pipe", () => {
     expect(result.summary).toContain("`other.shout(message: native.Text) -> native.Text`");
   });
 
-  it("omits the signature when the server states no default, blueprint or not", () => {
-    // `null`, which the runner never writes, reads as no entry pipe. A
-    // selector-less run would fail to resolve one too, so the blueprint must
-    // not be consulted behind it.
-    // Cast because the SDK types the field a string or absent, and a null could
-    // still arrive on the wire.
-    const result = validationResult({
-      ...divergingReport,
-      default_pipe_ref: null,
-    } as unknown as PipelexValidationReport);
-
-    expect(result.mainPipeRef).toBeUndefined();
-    expect(result.structuredContent.main_pipe).toBeUndefined();
-    expect(result.summary).not.toContain("## Main pipe");
-    // The verdict is untouched — this is a projection beside it.
-    expect(result.structuredContent.is_valid).toBe(true);
-  });
-
   it("omits the signature when the field is absent, the runner's own wire shape for no default", () => {
     // The runner drops an unset `default_pipe_ref` from the body rather than
     // sending null: a manifest naming no main_pipe beside a bundle declaring
@@ -899,25 +862,31 @@ describe("effective entry pipe", () => {
 
     expect(result.mainPipeRef).toBeUndefined();
     expect(result.structuredContent.main_pipe).toBeUndefined();
-    expect(result.summary).not.toContain("## Main pipe");
+    expect(result.summary).toBe("# Valid");
     expect(toolResult(result)._meta.main_pipe_ref).toBeUndefined();
   });
 
-  it("treats a drifting field value as no default rather than as absence", () => {
-    // A server carrying the field but sending something unreadable has an
-    // opinion we cannot read; naming the blueprint's pipe behind it would be
-    // the guess this module refuses everywhere else.
-    for (const stated of [42, "", { pipe_ref: "demo.main" }]) {
-      // Cast because the drift is the point: a newer SDK types this field, and
-      // a fixture that could not express a value it forbids would stop testing
+  it("treats null or a drifting field value as no default, never as a pipe to guess", () => {
+    // `null`, which the runner never writes, could still arrive on the wire,
+    // and a selector-less run would fail to resolve an entry pipe too. A
+    // server sending something unreadable has an opinion we cannot read;
+    // naming the blueprint's pipe behind either would be the guess this module
+    // refuses everywhere else.
+    for (const stated of [null, 42, "", { pipe_ref: "demo.main" }]) {
+      // Cast because the drift is the point: the SDK types this field, and a
+      // fixture that could not express a value it forbids would stop testing
       // what arrives on the wire.
       const result = validationResult({
         ...divergingReport,
         default_pipe_ref: stated,
       } as unknown as PipelexValidationReport);
 
-      expect(result.mainPipeRef, JSON.stringify(stated)).toBeUndefined();
-      expect(result.structuredContent.main_pipe, JSON.stringify(stated)).toBeUndefined();
+      const label = JSON.stringify(stated);
+      expect(result.mainPipeRef, label).toBeUndefined();
+      expect(result.structuredContent.main_pipe, label).toBeUndefined();
+      expect(result.summary, label).toBe("# Valid");
+      // The verdict is untouched: this is a projection beside it.
+      expect(result.structuredContent.is_valid, label).toBe(true);
     }
   });
 
@@ -1848,48 +1817,75 @@ describe("validateMthds by selector (server pass-through)", () => {
     expect(result.summary).toContain("req_404");
   });
 
-  it("relays a by-id 422 (a deployment without the selector) as the API's problem, unchanged", async () => {
-    const err = refusal(422, {
-      code: "request.invalid",
-      title: "The request was refused",
-      detail: "The field 'method_id' is not one this route accepts.",
-      domain: "input",
-      location: { field: "method_id" },
-    });
+  it.each([
+    [
+      "a method_id the deployment does not take, as request.invalid",
+      {
+        input: { method_id: "mt_123" },
+        status: 422,
+        problem: {
+          code: "request.invalid",
+          title: "The request was refused",
+          detail: "The field 'method_id' is not one this route accepts.",
+          domain: "input",
+          location: { field: "method_id" },
+        },
+        says: "field 'method_id'",
+      },
+    ],
+    [
+      "an address it could not fetch, as method.fetch_failed",
+      {
+        input: { method_ref: ADDRESS },
+        status: 422,
+        problem: {
+          code: "method.fetch_failed",
+          title: "The method could not be resolved",
+          detail: `${ADDRESS} could not be resolved.`,
+          domain: "input",
+        },
+        says: `${ADDRESS} could not be resolved.`,
+      },
+    ],
+    [
+      "an address holding no package, as method.not_found",
+      {
+        input: { method_ref: ADDRESS },
+        status: 404,
+        problem: {
+          code: "method.not_found",
+          title: "The method could not be resolved",
+          detail: `${ADDRESS} could not be resolved.`,
+          domain: "input",
+        },
+        says: `${ADDRESS} could not be resolved.`,
+      },
+    ],
+    [
+      "a registry-form method_ref, as request.unsupported",
+      {
+        input: { method_ref: "some-registry/method" },
+        status: 422,
+        problem: {
+          code: "request.unsupported",
+          title: "The request asks for something this runtime does not support",
+          detail: "A registry-form method_ref is reserved; no registry here resolves it.",
+          domain: "input",
+          params: { reason: "registry_form_method_ref" },
+          location: { field: "method_ref" },
+        },
+        says: "field 'method_ref'",
+      },
+    ],
+  ])("relays the API's refusal unchanged: %s", async (_label, { input, status, problem, says }) => {
+    const err = refusal(status, problem);
 
-    const result = await validateMthds({ method_id: "mt_123" }, refusing(err));
+    const result = await validateMthds(input, refusing(err));
 
     expect(result.structuredContent.status).toBe("error");
     expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "request.invalid",
-      domain: "input",
-      location: { field: "method_id" },
-    });
-  });
-
-  it("relays a method_ref fetch 422 and a no-package 404 as the runner's problems, unchanged", async () => {
-    for (const [status, code] of [
-      [422, "method.fetch_failed"],
-      [404, "method.not_found"],
-    ] as const) {
-      const err = refusal(status, {
-        code,
-        title: "The method could not be resolved",
-        detail: `${ADDRESS} could not be resolved.`,
-        domain: "input",
-      });
-
-      const result = await validateMthds({ method_ref: ADDRESS }, refusing(err));
-
-      expect(result.structuredContent.status).toBe("error");
-      expect(result.structuredContent.problem).toEqual(problemOf(err));
-      expect(result.structuredContent.problem).toMatchObject({
-        code,
-        domain: "input",
-        retry: "no",
-      });
-    }
+    expect(result.structuredContent.problem).toMatchObject({ ...problem, retry: "no" });
+    expect(result.summary).toContain(says);
   });
 
   it.each([
@@ -1939,28 +1935,6 @@ describe("validateMthds by selector (server pass-through)", () => {
       expect(result.summary).not.toContain("The API key is read from PIPELEX_API_KEY.");
     },
   );
-
-  it("relays a registry-form method_ref refusal as the runner's request.unsupported, unchanged", async () => {
-    const err = refusal(422, {
-      code: "request.unsupported",
-      title: "The request asks for something this runtime does not support",
-      detail: "A registry-form method_ref is reserved; no registry here resolves it.",
-      domain: "input",
-      params: { reason: "registry_form_method_ref" },
-      location: { field: "method_ref" },
-    });
-
-    const result = await validateMthds({ method_ref: "some-registry/method" }, refusing(err));
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "request.unsupported",
-      params: { reason: "registry_form_method_ref" },
-      location: { field: "method_ref" },
-    });
-    expect(result.summary).toContain("field 'method_ref'");
-  });
 
   it("relays a paywall (402) on the selector leg as the platform's plan problem, unchanged", async () => {
     const err = refusal(402, {

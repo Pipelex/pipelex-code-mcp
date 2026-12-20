@@ -57,7 +57,6 @@ import {
   startMthdsRun,
   startResult,
   statusResult,
-  validateRunRequest,
 } from "./run.js";
 import type { FailedRunState, RunContext } from "./run.js";
 import {
@@ -99,15 +98,7 @@ import {
   MAX_IMAGE_CANDIDATE_ENTRIES,
   problemSummary,
 } from "./shared.js";
-import type { MethodTreeToSend } from "./shared.js";
 import { comparableRequest, contentsOf, fakeMethodResolver } from "./method-tree-fixtures.js";
-
-/** A tree in hand, for the request checks, which only ask whether one is there. */
-const A_TREE: MethodTreeToSend = {
-  source: { files: [], digest: "", readFile: () => Promise.reject(new Error("never read")) },
-  files: [],
-  fromFolder: false,
-};
 
 const RUN_ID = "01JRUN0000000000000000TEST";
 
@@ -209,21 +200,6 @@ const OUTPUT_FORM: OutputForm = {
   },
 };
 const INPUT_FORM: InputForm = { [FIXTURE_PIPE_REF]: { fields: [] } };
-
-describe("validateRunRequest", () => {
-  it("rejects a blank pipe_code", () => {
-    const faults = validateRunRequest({ tree: A_TREE, pipe_code: "  " });
-
-    expect(faults.map((fault) => fault.location?.field)).toEqual(["pipe_code"]);
-    expect(faults[0]).toMatchObject({
-      code: "client.argument_invalid",
-      domain: "input",
-      retry: "no",
-      params: { argument: "pipe_code", reason: "empty" },
-    });
-    expect(faults[0]?.message).toContain("pipe_code must not be empty when supplied.");
-  });
-});
 
 describe("the run routes' problems, relayed as the API answered them", () => {
   it("relays an unknown run id as run.not_found, alike on every run-id route", async () => {
@@ -1813,6 +1789,28 @@ describe("startMthdsRun", () => {
     expect(result.structuredContent.available_view_specs).toEqual([]);
   });
 
+  it("rejects a blank pipe_code without calling the client", async () => {
+    const start = vi.fn(NEVER_CLIENT.start);
+
+    const result = await startMthdsRun(
+      { files: [{ content: 'domain = "demo"' }], pipe_code: "  " },
+      contextWith({ start }),
+    );
+
+    expect(result.structuredContent.status).toBe("error");
+    expect(result.structuredContent.problem).toMatchObject({
+      code: "client.argument_invalid",
+      domain: "input",
+      retry: "no",
+      params: { argument: "pipe_code", reason: "empty" },
+      location: { field: "pipe_code" },
+    });
+    expect(result.structuredContent.problem?.message).toContain(
+      "pipe_code must not be empty when supplied.",
+    );
+    expect(start).not.toHaveBeenCalled();
+  });
+
   it("relays an unreachable API as client.unreachable, retryable, saying where its base URL came from", async () => {
     const context = {
       ...contextWith({
@@ -2653,18 +2651,27 @@ describe("getMthdsRunResults", () => {
     });
   });
 
-  it("reads no status for a completed or a running result", async () => {
-    const running: RunResultState = {
-      state: "running",
-      pipeline_run_id: RUN_ID,
-      retry_after_seconds: 3,
-    };
+  it.each<[string, RunResultState]>([
+    ["running", { state: "running", pipeline_run_id: RUN_ID, retry_after_seconds: 3 }],
+    [
+      "completed",
+      {
+        state: "completed",
+        pipeline_run_id: RUN_ID,
+        result: { pipeline_run_id: RUN_ID, main_stuff: { answer: 42 } },
+      },
+    ],
+  ])("reads no status for a %s result", async (expected, state) => {
+    // Counted, since a status read that fails is passed over in silence.
+    const getRunStatus = vi.fn(NEVER_CLIENT.getRunStatus);
+
     const result = await getMthdsRunResults(
       { run_id: RUN_ID },
-      contextWith({ getRunResult: () => Promise.resolve(running) }),
+      contextWith({ getRunResult: () => Promise.resolve(state), getRunStatus }),
     );
 
-    expect(result.structuredContent.state).toBe("running");
+    expect(result.structuredContent.state).toBe(expected);
+    expect(getRunStatus).not.toHaveBeenCalled();
   });
 
   it("fetches and projects a completed result by id", async () => {
