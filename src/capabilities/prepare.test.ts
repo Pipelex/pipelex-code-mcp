@@ -745,6 +745,39 @@ describe("prepareMthdsInputs — request shape and transport", () => {
     expect(prepareInputsToolResult(result).content[0].text).toContain("## Files sent");
   });
 
+  it("sends { path } items under their tree paths and lists them as the caller gave them", async () => {
+    let captured: PrepareInputsRequest | undefined;
+
+    const result = await prepareMthdsInputs(
+      {
+        files: [{ path: "methods/invoice.mthds" }, { path: "methods/templates/invoice.xlsx" }],
+        inputs: {},
+      },
+      {
+        baseUrl: DEFAULT_API_URL,
+        resolver: fakeMethodResolver({
+          files: {
+            "methods/invoice.mthds": 'domain = "invoice"',
+            "methods/templates/invoice.xlsx": "PK",
+          },
+        }),
+        client: uploadWith(async (request) => {
+          captured = request;
+          return { inputs: {}, uploads: [] };
+        }),
+      },
+    );
+
+    expect(await comparableRequest(captured)).toEqual({
+      tree: { "invoice.mthds": 'domain = "invoice"', "templates/invoice.xlsx": "PK" },
+      inputs: {},
+    });
+    expect(result.structuredContent.files_sent).toEqual([
+      "methods/invoice.mthds",
+      "methods/templates/invoice.xlsx",
+    ]);
+  });
+
   it("refuses a folder holding a key before anything is sent", async () => {
     const fakeKey = ["plx_sk_", "f".repeat(32)].join("");
 
