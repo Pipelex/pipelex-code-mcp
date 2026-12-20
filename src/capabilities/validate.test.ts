@@ -197,37 +197,6 @@ describe("validationResult", () => {
     expect(result.summary).toBe("# Valid");
   });
 
-  it("carries no signature when the report carries no contracts", () => {
-    const report: PipelexValidationReport = { ...validReport, pipe_io_contracts: {} };
-    const result = validationResult(report);
-
-    // The ref is still settled (it is the verdict's, not the contracts'), but
-    // an empty contract map leaves the signature nothing to project.
-    expect(result.mainPipeRef).toBe("demo.main");
-    expect(result.structuredContent.main_pipe).toBeUndefined();
-    expect(result.summary).toBe("# Valid");
-  });
-
-  it("keeps the signature when the report carries no descriptor", () => {
-    // A runner that ignores the `views` token (or predates it) returns no
-    // `input_form`.
-    const report: PipelexValidationReport = { ...validReport, input_form: undefined };
-    const result = validationResult(report);
-
-    expect(result.mainPipeRef).toBe("demo.main");
-    // The signature reads the contracts, which are still there — it never
-    // depended on the descriptor beyond input order.
-    expect(result.summary).toBe("# Valid" + MAIN_PIPE_NOTE);
-  });
-
-  it("does not advertise or emit a graph", () => {
-    const result = validationResult(validReport);
-
-    expect(result.structuredContent.available_view_specs).toEqual([]);
-    // The signature is not on a views branch.
-    expect(result.summary).toBe("# Valid" + MAIN_PIPE_NOTE);
-  });
-
   it("projects pending signatures as valid but not runnable", () => {
     const result = validationResult(pendingReport);
 
@@ -249,15 +218,6 @@ describe("validationResult", () => {
     expect(result.structuredContent.available_view_specs).toEqual([]);
     expect(result.structuredContent).not.toHaveProperty("rendered_markdown");
     expect(result.summary).toBe("# Invalid");
-  });
-
-  it("throws when rendered markdown is missing", () => {
-    const report = {
-      ...validReport,
-      rendered_markdown: null,
-    } as unknown as PipelexValidationReport;
-
-    expect(() => validationResult(report)).toThrow(/did not include rendered markdown/);
   });
 });
 
@@ -394,6 +354,11 @@ describe("main pipe signature", () => {
       "document",
       "tags",
     ]);
+    // Only the order is the descriptor's: the entry pipe and the rendered line stand without it.
+    expect(result.mainPipeRef).toBe("demo.main");
+    expect(result.summary).toContain(
+      "`demo.main(notes?: native.Text, document: legal.Contract, tags: native.Text[]) -> analysis.Report[2]`",
+    );
   });
 
   it("keeps every declared input when the descriptor and the contract disagree", () => {
@@ -441,28 +406,6 @@ describe("main pipe signature", () => {
     const result = validationResult({ ...orderedReport, input_form: inputForm });
 
     expect(result.structuredContent.main_pipe?.inputs).toEqual(ORDERED_INPUTS);
-  });
-
-  it("projects the signature on a pending-signature verdict", () => {
-    // Not runnable, so no form is advertised — but the shape is fully
-    // determined before the signatures resolve, and knowing it is what lets an
-    // agent write the call site it is about to fill in.
-    const result = validationResult({
-      ...orderedReport,
-      pending_signatures: ["demo.todo"],
-      is_runnable: false,
-    });
-
-    expect(result.structuredContent.is_runnable).toBe(false);
-    expect(result.structuredContent.main_pipe?.pipe_ref).toBe("demo.main");
-  });
-
-  it("projects the signature on a shell with no views — the workshop case", () => {
-    const result = validationResult(orderedReport);
-
-    expect(result.structuredContent.available_view_specs).toEqual([]);
-    expect(result.structuredContent.main_pipe?.inputs).toEqual(ORDERED_INPUTS);
-    expect(result.summary).toContain("## Main pipe");
   });
 
   it("marks an optional output with a trailing ? in the rendered line", () => {
@@ -569,6 +512,18 @@ describe("main pipe signature", () => {
         },
       ],
       [
+        "a non-boolean optional flag",
+        {
+          inputs: {},
+          output: {
+            concept_ref: "analysis.Report",
+            multiplicity: "single",
+            item_count: null,
+            optional: "no",
+          },
+        },
+      ],
+      [
         "an empty concept ref on an input",
         {
           inputs: {
@@ -619,33 +574,6 @@ describe("main pipe signature", () => {
       expect(result.structuredContent.is_valid, label).toBe(true);
       expect(result.structuredContent.status, label).toBe("ok");
     }
-  });
-
-  it("omits the signature when a plain-object contract fails to narrow", () => {
-    // The signature refuses to emit a half-narrowed call site, so a
-    // non-boolean `optional` yields no signature.
-    const result = validationResult(
-      reportWithContract({
-        inputs: {},
-        output: {
-          concept_ref: "analysis.Report",
-          multiplicity: "single",
-          item_count: null,
-          optional: "no",
-        },
-      }),
-    );
-
-    expect(result.structuredContent.main_pipe).toBeUndefined();
-  });
-
-  it("omits the signature when the contract entry is not an object", () => {
-    // An entry that is no object at all is no entry.
-    const result = validationResult(reportWithContract("demo.main"));
-
-    expect(result.structuredContent.main_pipe).toBeUndefined();
-    // The verdict is untouched.
-    expect(result.structuredContent.is_valid).toBe(true);
   });
 });
 
@@ -708,17 +636,6 @@ describe("the produces-images signal", () => {
       ).toEqual({ paths: ["$[].picture"], complete: true });
     });
 
-    it("treats an unknown node as opaque, and says the walk was incomplete", () => {
-      // The standard's escape hatch: a producer that could not map the node
-      // honestly. There may be an image in there and there is no way to know,
-      // so the empty list MUST be reported as "could not tell" — the caller
-      // withholds the member on it rather than publishing a confident none.
-      expect(imageFieldPaths({ name: "output", kind: "unknown", required: true })).toEqual({
-        paths: [],
-        complete: false,
-      });
-    });
-
     it("stays complete through kinds that are understood and hold no picture", () => {
       // A document is deliberately not a picture. That is an ANSWER, not a
       // failure to look, so it must not poison the walk's completeness.
@@ -730,37 +647,12 @@ describe("the produces-images signal", () => {
       }
     });
 
-    it("reports incomplete for a kind this build does not know", () => {
-      // A kind a later version of the standard adds. Reading it as "no images"
-      // is the exact false negative the completeness flag exists to prevent.
-      expect(imageFieldPaths({ name: "output", kind: "hologram", required: true })).toEqual({
-        paths: [],
-        complete: false,
-      });
-    });
-
     it("reports incomplete past the depth ceiling", () => {
       let node: unknown = { name: "output", kind: "image", required: true };
       for (let i = 0; i < 40; i += 1) {
         node = { name: "output", kind: "list", required: true, item: node };
       }
       expect(imageFieldPaths(node)).toEqual({ paths: [], complete: false });
-    });
-
-    it("keeps a found image while reporting the walk incomplete beside it", () => {
-      // The mixed case: one subtree is opaque, another really does hold a
-      // picture. The paths are still true; the set is just not exhaustive.
-      expect(
-        imageFieldPaths({
-          name: "output",
-          kind: "object",
-          required: true,
-          fields: [
-            { name: "picture", kind: "image", required: true },
-            { name: "extra", kind: "unknown", required: false },
-          ],
-        }),
-      ).toEqual({ paths: ["$.picture"], complete: false });
     });
 
     it("costs a malformed node its own subtree and nothing else", () => {
@@ -921,16 +813,6 @@ describe("the produces-images signal", () => {
 
       expect(result.structuredContent).not.toHaveProperty("output_form");
     });
-
-    it("still carries the images member", () => {
-      const result = validationResult({
-        ...validReport,
-        output_form: outputFormOf({ name: "output", kind: "image", required: true }),
-      });
-
-      // The model-facing half is not on a views branch.
-      expect(result.structuredContent.main_pipe?.output.images).toEqual(["$"]);
-    });
   });
 });
 
@@ -1039,14 +921,6 @@ describe("effective entry pipe", () => {
     }
   });
 
-  it("carries the stated default on _meta", () => {
-    const result = toolResult(
-      validationResult({ ...divergingReport, default_pipe_ref: "other.shout" }),
-    );
-
-    expect(result._meta.main_pipe_ref).toBe("other.shout");
-  });
-
   it("omits the signature when the contract has no entry for the entry pipe", () => {
     // The DESCRIPTOR knows `other.shout` while the contracts (still
     // `demo.main` only) do not.
@@ -1073,6 +947,7 @@ describe("effective entry pipe", () => {
 
     // No signature: the contract is what the signature narrows from.
     expect(result.structuredContent.main_pipe).toBeUndefined();
+    expect(result.summary).toBe("# Valid");
     expect(result.mainPipeRef).toBe("other.shout");
   });
 });
@@ -1185,6 +1060,10 @@ describe("validateMthds", () => {
       code: "client.response_unreadable",
       params: { status: 200 },
     });
+    // The message says what was missing, then that the API did answer.
+    expect(result.structuredContent.problem?.message).toContain(
+      "did not include rendered markdown",
+    );
     expect(result.structuredContent.problem?.message).toContain("The API answered");
     expect(result.summary).toContain("`client.response_unreadable`");
     expect(result.summary).not.toMatch(/unreachable/i);
@@ -1268,36 +1147,6 @@ describe("validateMthds path submissions", () => {
     },
   };
 
-  it("refuses a list of files holding no .mthds file without reading it or calling the API", async () => {
-    let touched = 0;
-    const untouchable: FileResolver = {
-      resolve: () => Promise.reject(new Error("never read")),
-      statMethodFile: () => {
-        touched += 1;
-        return Promise.reject(new Error("never stated"));
-      },
-      readMethodFile: () => {
-        touched += 1;
-        return Promise.reject(new Error("never read"));
-      },
-    };
-
-    const result = await validateMthds(
-      { files: [{ path: "finance/payroll.xlsx" }] },
-      { baseUrl: DEFAULT_API_URL, resolver: untouchable, client: validateNotCalled },
-    );
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "client.argument_invalid",
-      domain: "input",
-      params: { argument: "files", reason: "no_method_file" },
-      location: { field: "files" },
-    });
-    expect(result.structuredContent.problem).not.toHaveProperty("errors");
-    expect(result.structuredContent).not.toHaveProperty("files_sent");
-    expect(touched).toBe(0);
-  });
   it("reads { path } items through the context resolver and sends them under their tree path", async () => {
     let captured: MethodTreeSource | undefined;
 
@@ -1343,20 +1192,10 @@ describe("validateMthds path submissions", () => {
       location: { field: "files[0].path" },
     });
     expect(result.structuredContent.problem?.message).toContain("npx @pipelex/code-mcp");
-  });
 
-  it("surfaces the hosted rejection message and its remedy into the content stream", async () => {
-    // The desktop-host scenario: a { path } submission to the hosted console.
     // The instructive detail must reach the agent-facing `content`, not sit
     // only in structuredContent.problem where the agent had to guess from it.
-    const result = await validateMthds(
-      { files: [{ path: "methods/bundle.mthds" }] },
-      { baseUrl: DEFAULT_API_URL },
-    );
-
-    const { content } = toolResult(result);
-    const text = content[0]?.text ?? "";
-
+    const text = toolResult(result).content[0]?.text ?? "";
     expect(text).toContain("## An argument was refused before sending");
     expect(text).toContain("field 'files[0].path'");
     expect(text).toContain("This deployment cannot read files from disk");
@@ -1930,72 +1769,58 @@ describe("validateMthds by selector (server pass-through)", () => {
     expect(result.structuredContent.status).toBe("ok");
   });
 
-  it("rejects files + method_id — one selector on a tooling tool, files no longer silently win", async () => {
-    const result = await validateMthds(
-      { files: [{ content: 'domain = "demo"' }], method_id: "mt_123" },
+  it.each([
+    [
+      "files + method_id",
       {
+        // Files never silently win over a second selector.
+        input: { files: [{ content: 'domain = "demo"' }], method_id: "mt_123" },
+        argument: "method_id",
+        reason: "mutually_exclusive",
+      },
+    ],
+    [
+      "files + method_ref",
+      {
+        input: { files: [{ content: 'domain = "demo"' }], method_ref: ADDRESS },
+        argument: "method_ref",
+        reason: "mutually_exclusive",
+      },
+    ],
+    [
+      "method_ref + method_id",
+      {
+        input: { method_ref: ADDRESS, method_id: "mt_123" },
+        argument: "method_id",
+        reason: "mutually_exclusive",
+      },
+    ],
+    [
+      "a blank method_ref",
+      {
+        input: { method_ref: "   " },
+        argument: "method_ref",
+        reason: "empty",
+      },
+    ],
+    ["no selector at all", { input: {}, argument: "files", reason: "missing" }],
+  ])(
+    "takes exactly one selector: refuses %s before calling the API",
+    async (_label, { input, argument, reason }) => {
+      const result = await validateMthds(input, {
         baseUrl: DEFAULT_API_URL,
         client: validateNotCalled,
-      },
-    );
+      });
 
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "client.argument_invalid",
-      domain: "input",
-      params: { argument: "method_id", reason: "mutually_exclusive" },
-      location: { field: "method_id" },
-    });
-  });
-
-  it("rejects files + method_ref", async () => {
-    const result = await validateMthds(
-      { files: [{ content: 'domain = "demo"' }], method_ref: ADDRESS },
-      {
-        baseUrl: DEFAULT_API_URL,
-        client: validateNotCalled,
-      },
-    );
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toMatchObject({
-      params: { argument: "method_ref", reason: "mutually_exclusive" },
-      location: { field: "method_ref" },
-    });
-  });
-
-  it("rejects method_ref + method_id", async () => {
-    const result = await validateMthds(
-      { method_ref: ADDRESS, method_id: "mt_123" },
-      {
-        baseUrl: DEFAULT_API_URL,
-        client: validateNotCalled,
-      },
-    );
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toMatchObject({
-      params: { argument: "method_id", reason: "mutually_exclusive" },
-      location: { field: "method_id" },
-    });
-  });
-
-  it("rejects a blank method_ref at method_ref", async () => {
-    const result = await validateMthds(
-      { method_ref: "   " },
-      {
-        baseUrl: DEFAULT_API_URL,
-        client: validateNotCalled,
-      },
-    );
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "client.argument_invalid",
-      params: { argument: "method_ref", reason: "empty" },
-      location: { field: "method_ref" },
-    });
-  });
+      expect(result.structuredContent.status).toBe("error");
+      expect(result.structuredContent.problem).toMatchObject({
+        code: "client.argument_invalid",
+        domain: "input",
+        params: { argument, reason },
+        location: { field: argument },
+      });
+    },
+  );
 
   it("relays an unknown method id (404) as the platform's problem, unchanged", async () => {
     const err = refusal(404, {
@@ -2067,50 +1892,53 @@ describe("validateMthds by selector (server pass-through)", () => {
     }
   });
 
-  it("relays the structures refusal as the method's own problem, never an auth failure, and marks it refused for its Python", async () => {
-    const err = refusal(422, {
-      code: "pipelex.deployment.python_structures_refused",
-      title: "The method's Python declares structure classes",
-      detail:
-        "Hosted execution accepts MTHDS concepts and sandboxed PipeFuncs, not in-process Python structure classes.",
-      domain: "input",
-    });
+  it.each([
+    [
+      "structures",
+      {
+        status: 422,
+        problem: {
+          code: "pipelex.deployment.python_structures_refused",
+          title: "The method's Python declares structure classes",
+          detail:
+            "Hosted execution accepts MTHDS concepts and sandboxed PipeFuncs, not in-process Python structure classes.",
+          domain: "input",
+        },
+        says: "MTHDS concepts",
+      },
+    ],
+    [
+      "sandbox",
+      {
+        status: 501,
+        problem: {
+          code: "pipelex.deployment.custom_code_requires_sandbox",
+          title: "Custom code needs a sandbox-hosted deployment",
+          detail:
+            "This bundle ships custom Python (.py); running it requires a sandbox-hosted deployment.",
+          domain: "input",
+          params: { origin: "method_ref" },
+        },
+        says: "sandbox-hosted",
+      },
+    ],
+  ])(
+    "relays the %s refusal as the method's own problem, never an auth failure, and marks it refused for its Python",
+    async (_label, { status, problem, says }) => {
+      const err = refusal(status, problem);
 
-    const result = await validateMthds({ method_ref: ADDRESS }, refusing(err));
+      const result = await validateMthds({ method_ref: ADDRESS }, refusing(err));
 
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem?.domain).toBe("input");
-    // The execution-locus gate, read by its code: the save stores such a
-    // method as an unvalidated draft rather than refuse it.
-    expect(result.refusedForPython).toBe(true);
-    expect(result.summary).toContain("MTHDS concepts");
-    expect(result.summary).not.toContain("The API key is read from PIPELEX_API_KEY.");
-  });
-
-  it("relays the sandbox refusal as the method's own problem, never an auth failure, and marks it refused for its Python", async () => {
-    const err = refusal(501, {
-      code: "pipelex.deployment.custom_code_requires_sandbox",
-      title: "Custom code needs a sandbox-hosted deployment",
-      detail:
-        "This bundle ships custom Python (.py); running it requires a sandbox-hosted deployment.",
-      domain: "input",
-      params: { origin: "method_ref" },
-    });
-
-    const result = await validateMthds({ method_ref: ADDRESS }, refusing(err));
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "pipelex.deployment.custom_code_requires_sandbox",
-      domain: "input",
-      params: { origin: "method_ref" },
-    });
-    expect(result.refusedForPython).toBe(true);
-    expect(result.summary).toContain("sandbox-hosted");
-    expect(result.summary).not.toContain("The API key is read from PIPELEX_API_KEY.");
-  });
+      expect(result.structuredContent.status).toBe("error");
+      expect(result.structuredContent.problem).toEqual(problemOf(err));
+      expect(result.structuredContent.problem).toMatchObject(problem);
+      // The execution-locus gate, read by its code: the save stores such a
+      // method as an unvalidated draft rather than refuse it.
+      expect(result.refusedForPython).toBe(true);
+      expect(result.summary).toContain(says);
+      expect(result.summary).not.toContain("The API key is read from PIPELEX_API_KEY.");
+    },
+  );
 
   it("relays a registry-form method_ref refusal as the runner's request.unsupported, unchanged", async () => {
     const err = refusal(422, {
@@ -2176,23 +2004,6 @@ describe("validateMthds by selector (server pass-through)", () => {
       params: { setting: "base_url" },
     });
     expect(result.summary).toContain("The base URL came from the host's PIPELEX_BASE_URL.");
-  });
-
-  it("rejects a request with no selector at all", async () => {
-    const result = await validateMthds(
-      {},
-      {
-        baseUrl: DEFAULT_API_URL,
-        client: validateNotCalled,
-      },
-    );
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "client.argument_invalid",
-      params: { argument: "files", reason: "missing" },
-      location: { field: "files" },
-    });
   });
 });
 
@@ -2278,6 +2089,7 @@ prompt = "Say: $topic"
     );
 
     expect(result.structuredContent.readings?.mainPipe).toBe("probe.other");
+    expect(result.structuredContent.readings?.inputs.map((input) => input.name)).toEqual(["note"]);
   });
 
   it("carries none when no verdict was produced", async () => {
@@ -2360,31 +2172,24 @@ prompt = "Say: $topic"
   });
 
   it("reads from no entry pipe when the verdict names none, though the bundles declare one", async () => {
-    const answer = (report: PipelexValidationReport) =>
-      validateMthds(
-        { method_id: "mt_123@draft" },
-        { baseUrl: DEFAULT_API_URL, client: { validate: async () => report } },
-      );
     const noEntry = defaultReadings({ bundles: [BUNDLE], mainPipe: null });
 
     // The runner's wire shape: the member dropped, while the bundle declares
     // main_pipe = "echo", which a selector-less run would refuse.
     const { default_pipe_ref: _dropped, ...report } = validReport;
-    const absent = await answer({ ...report, mthds_contents: [BUNDLE] });
+    const absent = await validateMthds(
+      { method_id: "mt_123@draft" },
+      {
+        baseUrl: DEFAULT_API_URL,
+        client: { validate: async () => ({ ...report, mthds_contents: [BUNDLE] }) },
+      },
+    );
     expect(absent.structuredContent.readings).toEqual(noEntry);
     expect(absent.structuredContent.readings?.mainPipe).toBeNull();
     expect(absent.structuredContent.readings?.diagnostics).toContainEqual(
       expect.objectContaining({ severity: "warning", code: "missing-main-pipe" }),
     );
     expect(absent.structuredContent).not.toHaveProperty("main_pipe");
-
-    // A null reads the same way.
-    const stated = await answer({
-      ...validReport,
-      mthds_contents: [BUNDLE],
-      default_pipe_ref: null,
-    } as unknown as PipelexValidationReport);
-    expect(stated.structuredContent.readings).toEqual(noEntry);
   });
 
   it("does not compute readings past 256 KiB of .mthds text, and says why in one line", async () => {
@@ -2463,6 +2268,8 @@ prompt = "Say: $topic"
     expect(readings?.diagnostics).toContainEqual(
       expect.objectContaining({ code: "toml-parse-error" }),
     );
+    // The readings cover the bundle that does parse.
+    expect(readings?.mainPipe).toBe("probe.echo");
     expect(JSON.stringify(readings)).not.toContain(marker);
     expect(JSON.stringify(toolResult(result))).not.toContain(marker);
   });

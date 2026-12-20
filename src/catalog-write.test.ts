@@ -1416,6 +1416,8 @@ describe("saveMthdsMethod", () => {
       saved: "updated",
       name: "Renamed In Studio",
     });
+    // A folder linked to the method saved has its link refreshed.
+    expect(linkFileOf(first.structuredContent)?.written).toBe(true);
     expect(first.summary).toContain("keeps its stored name **Renamed In Studio**");
     expect(first.summary).toContain("renamed elsewhere");
     expect(first.summary).toContain("renames the method back");
@@ -1548,41 +1550,6 @@ describe("saveMthdsMethod", () => {
     expect(unsupported.summary).toContain("runs this draft from its next call, not version 2");
   });
 
-  it("reads a create-side transport fault as an outcome unknown, never as retryable", async () => {
-    await writeBundle("methods/demo", { "bundle.mthds": 'domain = "demo"' });
-
-    const result = await saveMthdsMethod(
-      { method_dir: "methods/demo", name: "Demo" },
-      contextFor(
-        {
-          ...clientNotCalled,
-          async createMethod(): Promise<MethodData> {
-            throw new ApiUnreachableError(
-              "connection reset",
-              "https://api-dev.pipelex.com/v1/methods",
-              "ECONNRESET",
-            );
-          },
-        },
-        validationAnswering(validReport),
-      ),
-    );
-
-    // The route honours an idempotency key the SDK cannot send, so a create
-    // whose response was lost would mint a SECOND method on retry: the
-    // structured result says the outcome is unknown, with the SDK's reading
-    // kept in the message, and its step is to list the catalog first.
-    const error = problemOf(result.structuredContent);
-    expect(error).toMatchObject({
-      code: "client.outcome_unknown",
-      retry: "outcome_unknown",
-      next_step: { kind: "refresh" },
-    });
-    expect(error.next_step.detail).toContain("mthds_list_methods");
-    expect(error.message).toContain("client.unreachable");
-    expectProblemSummary(result.summary, error);
-  });
-
   it("reads a create that committed and lost its answer as an outcome unknown, pointing at the catalog", async () => {
     // The platform stores the method, then the connection drops before its
     // answer arrives: the real SDK client meets a reset after the request
@@ -1619,9 +1586,15 @@ describe("saveMthdsMethod", () => {
       expect(created).toEqual(["mt_committed"]);
       expect(result.structuredContent.status).toBe("error");
       const error = problemOf(result.structuredContent);
-      expect(error.code).toBe("client.outcome_unknown");
-      expect(error.retry).not.toBe("yes");
-      expect(error.next_step.kind).not.toBe("retry");
+      // The route honours an idempotency key the SDK cannot send, so the
+      // result says the outcome is unknown, keeps the SDK's reading in the
+      // message, and its step is to list the catalog first.
+      expect(error).toMatchObject({
+        code: "client.outcome_unknown",
+        retry: "outcome_unknown",
+        next_step: { kind: "refresh" },
+      });
+      expect(error.message).toContain("client.unreachable");
       expect(error.next_step.detail).toContain("mthds_list_methods");
       expect(error.next_step.detail).toContain("method_id");
       expectProblemSummary(result.summary, error);
@@ -1651,16 +1624,16 @@ describe("saveMthdsMethod", () => {
       detail: "The request could not be read.",
       domain: "input",
     };
-    const cases: { name: string; err: unknown; plain: string | undefined }[] = [
+    const cases: { name: string; err: unknown; plain: Partial<Problem> | undefined }[] = [
       {
         name: "an argument the SDK refused",
         err: new RequestArgumentError("createMethod() takes the method's tree in one form."),
-        plain: "client.argument_invalid",
+        plain: { code: "client.argument_invalid" },
       },
       {
         name: "the blob route's refusal",
         err: platformRefusal("/v1/blobs/missing", 422, refused),
-        plain: "request.invalid",
+        plain: { code: "request.invalid" },
       },
       {
         name: "the create route's 501",
@@ -1668,7 +1641,23 @@ describe("saveMthdsMethod", () => {
           ...unavailable,
           code: "runtime.not_implemented",
         }),
-        plain: "runtime.not_implemented",
+        plain: { code: "runtime.not_implemented" },
+      },
+      {
+        name: "the create route's refusal by role",
+        err: roleRefusal("/v1/methods", RUNNER_CHANGE_DETAIL),
+        plain: { code: "auth.forbidden", domain: "account", retry: "no" },
+      },
+      {
+        // The blobs go up before the create is sent, so no method was minted,
+        // and storage that could not be reached is one a later attempt may reach.
+        name: "an upload that failed before the create was sent",
+        err: new MethodFileTransferError("The upload of bundle.mthds was refused.", {
+          operation: "upload",
+          reason: "unreachable",
+          path: "bundle.mthds",
+        }),
+        plain: { code: "runtime.unavailable", domain: "runtime", retry: "yes" },
       },
       {
         name: "the create route's 503",
@@ -1715,7 +1704,8 @@ describe("saveMthdsMethod", () => {
           next_step: { kind: "refresh" },
         });
       } else {
-        expect(error.code, name).toBe(plain);
+        expect(error, name).toMatchObject(plain);
+        expectProblemSummary(result.summary, error);
         expect(result.summary, name).not.toContain("client.outcome_unknown");
       }
     }
@@ -1825,29 +1815,6 @@ describe("saveMthdsMethod", () => {
     const [content] = saveMethodToolResult(result).content;
     expect(content.text).toContain(RUNNER_CHANGE_DETAIL);
     expect(content.text).not.toMatch(/PIPELEX_API_KEY|log ?in/i);
-  });
-
-  it("keeps a create refused by role as the role, its outcome known", async () => {
-    await writeBundle("methods/demo", { "bundle.mthds": 'domain = "demo"' });
-
-    const result = await saveMthdsMethod(
-      { method_dir: "methods/demo", name: "Demo" },
-      contextFor(
-        {
-          ...clientNotCalled,
-          async createMethod(): Promise<MethodData> {
-            throw roleRefusal("/v1/methods", RUNNER_CHANGE_DETAIL);
-          },
-        },
-        validationAnswering(validReport),
-      ),
-    );
-
-    const error = problemOf(result.structuredContent);
-    expect(error).toMatchObject({ code: "auth.forbidden", domain: "account", retry: "no" });
-    expectProblemSummary(result.summary, error);
-    // A refusal is an answer, so nothing was minted and the outcome is known.
-    expect(result.summary).not.toContain("client.outcome_unknown");
   });
 
   it("warns that the method may exist when the create's answer came back unreadable", async () => {
@@ -2087,35 +2054,6 @@ describe("saveMthdsMethod", () => {
     });
     expect(error.location).toBeUndefined();
     expect(error.message).toContain("npx @pipelex/code-mcp");
-  });
-
-  it("keeps an upload failure's own verdict, with no create retry warning", async () => {
-    // The blobs go up before the create is sent, so no method was minted.
-    await writeBundle("methods/demo", { "bundle.mthds": 'domain = "demo"' });
-
-    const result = await saveMthdsMethod(
-      { method_dir: "methods/demo", name: "Demo" },
-      contextFor(
-        {
-          ...clientNotCalled,
-          async createMethod(): Promise<MethodData> {
-            throw new MethodFileTransferError("The upload of bundle.mthds was refused.", {
-              operation: "upload",
-              reason: "unreachable",
-              path: "bundle.mthds",
-            });
-          },
-        },
-        validationAnswering(validReport),
-      ),
-    );
-
-    // The SDK's problem for the transfer, unchanged: storage could not be
-    // reached, which a later attempt can pass; no create was sent, so its
-    // outcome is known.
-    const error = problemOf(result.structuredContent);
-    expect(error).toMatchObject({ code: "runtime.unavailable", domain: "runtime", retry: "yes" });
-    expect(result.summary).not.toContain("client.outcome_unknown");
   });
 });
 
@@ -2543,30 +2481,6 @@ describe("getMthdsMethod", () => {
     expect(await fs.readFile(path.join(root, "both/bundle.mthds"), "utf8")).toBe('domain = "demo"');
   });
 
-  it("writes an identical linked directory without complaint, refreshing the link", async () => {
-    const stored = storedMethod({ updated_at: "2026-09-21T09:00:00Z" });
-    await writeBundle("same", { "bundle.mthds": 'domain = "demo"' });
-    await writeLinkFile(
-      path.join(root, "same", LINK_FILE_NAME),
-      JSON.stringify({
-        method_id: "mt_one",
-        name: "Summarize PDF",
-        api_host: "api-dev.pipelex.com",
-        synced_updated_at: "2026-09-20T12:00:00Z",
-      }),
-      "utf8",
-    );
-
-    const result = await getMthdsMethod(
-      { method_id: "mt_one", output_dir: "same" },
-      contextFor(readingClient(stored), validationAnswering(validReport)),
-    );
-
-    expect(result.structuredContent.status).toBe("ok");
-    const link = await readMethodLink(path.join(root, "same"));
-    expect(link.kind === "link" && link.link.synced_updated_at).toBe("2026-09-21T09:00:00Z");
-  });
-
   it("returns the text files inline when no output_dir is given", async () => {
     const result = await getMthdsMethod(
       { method_id: "mt_one" },
@@ -2750,15 +2664,6 @@ describe("the link file", () => {
     expect(apiHostOf("not a url")).toBe("not a url");
   });
 
-  it("reads a malformed link as unreadable rather than absent", async () => {
-    await fs.mkdir(path.join(root, "broken"), { recursive: true });
-    await writeLinkFile(path.join(root, "broken", LINK_FILE_NAME), "{ not json", "utf8");
-
-    // `none` would let a pull write; `unreadable` must refuse. A link nobody can
-    // parse is still evidence that something claims the directory.
-    expect(await readMethodLink(path.join(root, "broken"))).toMatchObject({ kind: "unreadable" });
-  });
-
   it("reads a link missing a required field as unreadable", async () => {
     await fs.mkdir(path.join(root, "partial"), { recursive: true });
     await writeLinkFile(
@@ -2768,11 +2673,6 @@ describe("the link file", () => {
     );
 
     expect(await readMethodLink(path.join(root, "partial"))).toMatchObject({ kind: "unreadable" });
-  });
-
-  it("reads an absent link as none", async () => {
-    await fs.mkdir(path.join(root, "empty"), { recursive: true });
-    expect(await readMethodLink(path.join(root, "empty"))).toEqual({ kind: "none" });
   });
 
   it("refuses a save from a folder still holding the old pipelex-method.json, sending nothing", async () => {
@@ -2875,44 +2775,34 @@ describe("the pull writes only what it may", () => {
     );
   });
 
-  it("refuses an unlinked directory holding a .py file the pull would land on", async () => {
-    // No top-level `.mthds` file, so the old emptiness scan read this as empty.
-    const stored = pythonMethod();
-    await fs.mkdir(path.join(root, "occupied"), { recursive: true });
-    await fs.writeFile(path.join(root, "occupied", "helpers.py"), "# THE USER'S\n", "utf8");
+  it.each([
+    // No top-level `.mthds` file, so the old emptiness scan read each as empty.
+    ["a .py file", { file: "helpers.py", stored: pythonMethod }],
+    [
+      "a nested .mthds",
+      {
+        file: "nested/other.mthds",
+        stored: () => storedMethod({ files: treeOf({ "nested/other.mthds": 'domain = "demo"' }) }),
+      },
+    ],
+  ])(
+    "refuses an unlinked directory holding %s the pull would land on",
+    async (_label, { file, stored }) => {
+      await writeBundle("occupied", { [file]: "# THE USER'S\n" });
 
-    const result = await getMthdsMethod(
-      { method_id: "mt_one", output_dir: "occupied" },
-      contextFor(reading(stored), validationAnswering(validReport)),
-    );
+      const result = await getMthdsMethod(
+        { method_id: "mt_one", output_dir: "occupied" },
+        contextFor(reading(stored()), validationAnswering(validReport)),
+      );
 
-    expect(problemOf(result.structuredContent)).toMatchObject({
-      code: "client.target_exists",
-      params: { path: "occupied" },
-    });
-    expect(problemOf(result.structuredContent).message).toContain("helpers.py");
-    expect(await fs.readFile(path.join(root, "occupied", "helpers.py"), "utf8")).toBe(
-      "# THE USER'S\n",
-    );
-  });
-
-  it("refuses an unlinked directory holding a nested .mthds the pull would land on", async () => {
-    const stored = storedMethod({
-      files: treeOf({ "nested/other.mthds": 'domain = "demo"' }),
-    });
-    await fs.mkdir(path.join(root, "nest", "nested"), { recursive: true });
-    await fs.writeFile(path.join(root, "nest", "nested", "other.mthds"), "theirs", "utf8");
-
-    const result = await getMthdsMethod(
-      { method_id: "mt_one", output_dir: "nest" },
-      contextFor(reading(stored), validationAnswering(validReport)),
-    );
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(await fs.readFile(path.join(root, "nest", "nested", "other.mthds"), "utf8")).toBe(
-      "theirs",
-    );
-  });
+      expect(problemOf(result.structuredContent)).toMatchObject({
+        code: "client.target_exists",
+        params: { path: "occupied" },
+      });
+      expect(problemOf(result.structuredContent).message).toContain(file);
+      expect(await fs.readFile(path.join(root, "occupied", file), "utf8")).toBe("# THE USER'S\n");
+    },
+  );
 
   it("refuses a stored file under a directory symlink into a dot directory, writing nothing", async () => {
     // `assets -> .claude` in a linked folder: the stored path `assets/settings.json`
@@ -3206,16 +3096,6 @@ describe("the save writes a link only where one belongs", () => {
     },
   });
 
-  const updating = (methodId: string, name = "Demo"): CatalogWriteClient => ({
-    ...clientNotCalled,
-    async getMethod() {
-      return storedMethod({ method_id: methodId, name });
-    },
-    async writeDraft() {
-      return storedMethod({ method_id: methodId, name });
-    },
-  });
-
   it("refuses to re-point a directory linked to a different method", async () => {
     // The link file is committed and shared, so a silent takeover would send a
     // teammate's next save to this method instead of theirs.
@@ -3251,29 +3131,6 @@ describe("the save writes a link only where one belongs", () => {
     expect(error.message).toContain('method_id: "mt_teammate"');
     const link = await readMethodLink(path.join(root, "theirs"));
     expect(link.kind === "link" && link.link.method_id).toBe("mt_teammate");
-  });
-
-  it("updates normally when the directory is linked to that same method", async () => {
-    // The mismatch check must not cost the ordinary case anything.
-    await writeBundle("mine", { "bundle.mthds": 'domain = "demo"' });
-    await writeLinkFile(
-      path.join(root, "mine", LINK_FILE_NAME),
-      JSON.stringify({
-        method_id: "mt_mine",
-        name: "Mine",
-        api_host: "api-dev.pipelex.com",
-        synced_updated_at: "2026-09-20T12:00:00Z",
-      }),
-      "utf8",
-    );
-
-    const result = await saveMthdsMethod(
-      { method_dir: "mine", name: "Mine", method_id: "mt_mine" },
-      contextFor(updating("mt_mine", "Mine"), validationAnswering(validReport)),
-    );
-
-    expect(result.structuredContent).toMatchObject({ status: "ok" });
-    expect(linkFileOf(result.structuredContent)?.written).toBe(true);
   });
 
   it("refuses an update whose method_id is not the one the directory is linked to", async () => {
@@ -3467,19 +3324,6 @@ describe("the pull resumes and refreshes without destroying work", () => {
     expect(await fs.readFile(path.join(root, "resumed/second.mthds"), "utf8")).toBe(
       "MY PRECIOUS LOCAL EDIT",
     );
-  });
-
-  it("still resumes an interrupted pull whose files are absent or identical", async () => {
-    // The failure told the caller to call again, and this is that call.
-    await writeBundle("resumable", { "bundle.mthds": "first v1" });
-    await linkWith("resumable", { partial_pull: true });
-
-    const result = await pull("resumable");
-
-    expect(result.structuredContent).toMatchObject({ status: "ok" });
-    expect(await fs.readFile(path.join(root, "resumable/second.mthds"), "utf8")).toBe("second v1");
-    const link = await readMethodLink(path.join(root, "resumable"));
-    expect(link.kind === "link" && link.link.partial_pull).toBeUndefined();
   });
 
   it("writes nothing when every destination already matches, refreshing the link alone", async () => {

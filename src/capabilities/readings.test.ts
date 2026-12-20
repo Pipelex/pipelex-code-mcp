@@ -103,18 +103,6 @@ describe("readingsOfTree", () => {
     });
   });
 
-  it("reads from the main pipe the root METHODS.toml names, resolved as a runner resolves it", () => {
-    const manifest =
-      '[package]\naddress = "github.com/acme/pair"\nmain_pipe = "second"\n\n[exports.pair]\npipes = ["second"]\n';
-    const readings = readingsOfTree([
-      file("METHODS.toml", manifest),
-      file("pair.mthds", TWO_PIPES_BUNDLE),
-    ]);
-
-    expect(readings?.mainPipe).toBe("pair.second");
-    expect(readings?.inputs.map((input) => input.name)).toEqual(["note"]);
-  });
-
   it("reads from no main pipe when the manifest cannot be read, as a run would have none", () => {
     const readings = readingsOfTree([
       file("METHODS.toml", "[package\nmain_pipe ="),
@@ -159,18 +147,6 @@ describe("readingsOfTree", () => {
     expect(readings?.mainPipe).toBeNull();
     expect(readings?.diagnostics).toContainEqual(
       expect.objectContaining({ severity: "error", code: "ambiguous-main-pipe" }),
-    );
-  });
-
-  it("gives readings with their diagnostics for a bundle it cannot fully read", () => {
-    const readings = readingsOfTree([
-      file("broken.mthds", "domain = [unclosed"),
-      file("probe.mthds", ECHO_BUNDLE),
-    ]);
-
-    expect(readings?.mainPipe).toBe("probe.echo");
-    expect(readings?.diagnostics).toContainEqual(
-      expect.objectContaining({ code: "toml-parse-error" }),
     );
   });
 

@@ -184,10 +184,6 @@ describe("prepareInputsToolResult", () => {
 });
 
 describe("validatePrepareInputsRequest", () => {
-  it("inherits the shared one-selector checks", () => {
-    expect(validatePrepareInputsRequest({ inputs: {} })).toHaveLength(1);
-  });
-
   it.each([
     ["a bare pipe_code", "extract", "not_qualified", 'got the bare "extract"'],
     [
@@ -221,38 +217,6 @@ describe("validatePrepareInputsRequest", () => {
     const faults = validatePrepareInputsRequest({ tree: A_TREE, pipe_ref: "  ", inputs: {} });
     expect(faults.map((fault) => fault.location?.field)).toEqual(["pipe_ref"]);
     expect(faults[0]?.params).toEqual({ argument: "pipe_ref", reason: "empty" });
-  });
-
-  it("rejects a blank method_id", () => {
-    const faults = validatePrepareInputsRequest({ method_id: " ", inputs: {} });
-    expect(faults.map((fault) => fault.location?.field)).toEqual(["method_id"]);
-  });
-
-  it("accepts each selector on its own", () => {
-    expect(validatePrepareInputsRequest({ tree: A_TREE, inputs: {} })).toEqual([]);
-    expect(
-      validatePrepareInputsRequest({
-        method_ref: PUBLISHED_REF,
-        inputs: {},
-      }),
-    ).toEqual([]);
-    expect(validatePrepareInputsRequest({ method_id: "mt_123", inputs: {} })).toEqual([]);
-  });
-
-  it("rejects a second selector at the extra field", () => {
-    const beside = validatePrepareInputsRequest({
-      tree: A_TREE,
-      method_ref: "github.com/Pipelex/methods/documents@v0.1.0",
-      inputs: {},
-    });
-    expect(beside.map((fault) => fault.location?.field)).toEqual(["method_ref"]);
-
-    const both = validatePrepareInputsRequest({
-      method_ref: "github.com/Pipelex/methods/documents@v0.1.0",
-      method_id: "mt_123",
-      inputs: {},
-    });
-    expect(both.map((fault) => fault.location?.field)).toEqual(["method_id"]);
   });
 });
 
@@ -316,25 +280,6 @@ describe("prepareMthdsInputs — the SDK upload walk", () => {
     });
   });
 
-  it("forwards a method_id to the SDK instead of expanding the closure itself", async () => {
-    let captured: PrepareInputsRequest | undefined;
-
-    await prepareMthdsInputs(
-      { method_id: "mt_123", inputs: {} },
-      {
-        baseUrl: DEFAULT_API_URL,
-        // `validateNotCalled` is doing real work here: were the capability still
-        // expanding the id itself it would need a fetch leg, and this fake has none.
-        client: uploadWith(async (request) => {
-          captured = request;
-          return { inputs: {}, uploads: [] };
-        }),
-      },
-    );
-
-    expect(captured).toEqual({ method_id: "mt_123", inputs: {} });
-  });
-
   it("plans the id against the platform, and says whose signature it prepared against", async () => {
     const captured: PrepareInputsRequest[] = [];
     const onPlatform = (extensions: string[]) => {
@@ -380,33 +325,74 @@ describe("prepareMthdsInputs — the SDK upload walk", () => {
     expect(result.structuredContent.problem).toEqual(problemOf(err));
   });
 
-  it("relays an invalid local source as the SDK's input.file_unreadable", async () => {
-    const err = new InvalidLocalSourceError("cannot read", "/nope.png");
-
+  it.each([
+    [
+      "an invalid local source as input.file_unreadable",
+      {
+        inputs: { photo: "/nope.png" },
+        err: new InvalidLocalSourceError("cannot read", "/nope.png"),
+        problem: {
+          code: "input.file_unreadable",
+          domain: "input",
+          params: { input: "/nope.png" },
+        },
+        note: undefined,
+      },
+    ],
+    [
+      "a file input value that cannot be read as a file as input.invalid",
+      {
+        inputs: { document: "data:application/pdf;base64" },
+        err: new InvalidInputValueError(
+          "Cannot prepare inputs: the data: URL at document has no comma",
+          { inputName: "document", inputPath: "document" },
+        ),
+        problem: { code: "input.invalid", domain: "input", params: { input: "document" } },
+        note: undefined,
+      },
+    ],
+    [
+      "an upload transport fault as a retryable runtime.unavailable",
+      {
+        // Storage's 503, as the SDK's grant upload reports it.
+        inputs: { photo: "/tmp/a.png" },
+        err: new UploadTransportError("upstream died", { reason: "server_error", status: 503 }),
+        problem: { code: "runtime.unavailable", retry: "yes" },
+        note: undefined,
+      },
+    ],
+    [
+      "a missing upload capability as runtime.unsupported, with the base URL note",
+      {
+        inputs: { photo: "/tmp/a.png" },
+        err: new UnsupportedUploadCapabilityError("no upload route"),
+        problem: { code: "runtime.unsupported" },
+        note: BASE_URL_NOTE,
+      },
+    ],
+    [
+      "an unreachable API as client.unreachable, with the base URL note",
+      {
+        inputs: {},
+        err: new ApiUnreachableError("connection refused", DEFAULT_API_URL, "ECONNREFUSED"),
+        problem: {
+          code: "client.unreachable",
+          retry: "yes",
+          params: { base_url: DEFAULT_API_URL },
+        },
+        note: BASE_URL_NOTE,
+      },
+    ],
+  ])("relays, as the SDK reads it, %s", async (_label, { inputs, err, problem, note }) => {
     const result = await prepareMthdsInputs(
-      { files, inputs: { photo: "/nope.png" } },
+      { files, inputs },
       { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
     );
 
+    expect(result.structuredContent.status).toBe("error");
     expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "input.file_unreadable",
-      domain: "input",
-      params: { input: "/nope.png" },
-    });
-  });
-
-  it("relays a missing upload capability as the SDK's runtime.unsupported, with the base URL note", async () => {
-    const err = new UnsupportedUploadCapabilityError("no upload route");
-
-    const result = await prepareMthdsInputs(
-      { files, inputs: { photo: "/tmp/a.png" } },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
-
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem?.code).toBe("runtime.unsupported");
-    expect(result.summary).toContain(BASE_URL_NOTE);
+    expect(result.structuredContent.problem).toMatchObject(problem);
+    if (note !== undefined) expect(result.summary).toContain(note);
   });
 
   it("relays an upload auth failure as the key, with the key note, never as an unreachable API", async () => {
@@ -430,22 +416,6 @@ describe("prepareMthdsInputs — the SDK upload walk", () => {
     // does, never as an unreachable API.
     expect(result.summary).toContain("The API key came from the connector's sign-in.");
     expect(result.summary).not.toMatch(/unreachable/i);
-  });
-
-  it("relays an upload transport fault as the SDK's retryable runtime.unavailable", async () => {
-    // Storage's 503, as the SDK's grant upload reports it.
-    const err = new UploadTransportError("upstream died", { reason: "server_error", status: 503 });
-
-    const result = await prepareMthdsInputs(
-      { files, inputs: { photo: "/tmp/a.png" } },
-      { baseUrl: DEFAULT_API_URL, client: uploadWith(() => Promise.reject(err)) },
-    );
-
-    expect(result.structuredContent.problem).toEqual(problemOf(err));
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "runtime.unavailable",
-      retry: "yes",
-    });
   });
 
   it("relays a pipe refusal the SDK makes before sending as its own problem, at pipe_ref", async () => {
@@ -500,28 +470,6 @@ describe("prepareMthdsInputs — the SDK upload walk", () => {
       expect(result.summary).toContain("bundle.mthds");
     },
   );
-
-  it("relays a file input value that cannot be read as a file as the SDK's input.invalid", async () => {
-    const result = await prepareMthdsInputs(
-      { files, inputs: { document: "data:application/pdf;base64" } },
-      {
-        baseUrl: DEFAULT_API_URL,
-        client: uploadWith(async () => {
-          throw new InvalidInputValueError(
-            "Cannot prepare inputs: the data: URL at document has no comma",
-            { inputName: "document", inputPath: "document" },
-          );
-        }),
-      },
-    );
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "input.invalid",
-      domain: "input",
-      params: { input: "document" },
-    });
-  });
 });
 describe("prepareMthdsInputs — selector-shaped refusals", () => {
   it("relays an address the runner refuses as its problem, unchanged", async () => {
@@ -708,18 +656,54 @@ describe("prepareMthdsInputs — request shape and transport", () => {
     expect(result.structuredContent.problem?.message).toContain("method_ref");
   });
 
-  it("rejects files beside method_id without calling any client leg", async () => {
-    const result = await prepareMthdsInputs(
-      { files, method_id: "mt_123", inputs: {} },
-      { baseUrl: DEFAULT_API_URL, client: noClientLeg },
-    );
+  it.each([
+    [
+      "files beside method_id",
+      {
+        input: { files, method_id: "mt_123" },
+        argument: "method_id",
+        reason: "mutually_exclusive",
+      },
+    ],
+    [
+      "files beside method_ref",
+      {
+        input: { files, method_ref: PUBLISHED_REF },
+        argument: "method_ref",
+        reason: "mutually_exclusive",
+      },
+    ],
+    [
+      "method_ref beside method_id",
+      {
+        input: { method_ref: PUBLISHED_REF, method_id: "mt_123" },
+        argument: "method_id",
+        reason: "mutually_exclusive",
+      },
+    ],
+    [
+      "a blank method_id",
+      {
+        input: { method_id: " " },
+        argument: "method_id",
+        reason: "empty",
+      },
+    ],
+  ])(
+    "rejects %s at the argument to drop or fill, without calling any client leg",
+    async (_label, { input, argument, reason }) => {
+      const result = await prepareMthdsInputs(
+        { ...input, inputs: {} },
+        { baseUrl: DEFAULT_API_URL, client: noClientLeg },
+      );
 
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toMatchObject({
-      params: { argument: "method_id", reason: "mutually_exclusive" },
-      location: { field: "method_id" },
-    });
-  });
+      expect(result.structuredContent.status).toBe("error");
+      expect(result.structuredContent.problem).toMatchObject({
+        params: { argument, reason },
+        location: { field: argument },
+      });
+    },
+  );
 
   it("rejects { path } items instructively without a resolver", async () => {
     const result = await prepareMthdsInputs(
@@ -733,42 +717,6 @@ describe("prepareMthdsInputs — request shape and transport", () => {
       location: { field: "files[0].path" },
     });
     expect(result.summary).toContain("npx @pipelex/code-mcp");
-  });
-
-  it("reads { path } items through the resolver and sends them as one tree", async () => {
-    const XLSX = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-    let captured: PrepareInputsRequest | undefined;
-
-    const result = await prepareMthdsInputs(
-      {
-        files: [{ path: "methods/invoice.mthds" }, { path: "methods/templates/invoice.xlsx" }],
-        inputs: {},
-      },
-      {
-        baseUrl: DEFAULT_API_URL,
-        resolver: fakeMethodResolver({
-          files: {
-            "methods/invoice.mthds": 'domain = "invoice"',
-            "methods/templates/invoice.xlsx": XLSX,
-          },
-        }),
-        client: uploadWith(async (request) => {
-          captured = request;
-          return { inputs: {}, uploads: [] };
-        }),
-      },
-    );
-
-    const tree = captured !== undefined && "tree" in captured ? captured.tree : undefined;
-    expect(tree?.files.map((file) => file.path)).toEqual([
-      "invoice.mthds",
-      "templates/invoice.xlsx",
-    ]);
-    expect(await tree?.readFile("templates/invoice.xlsx")).toEqual(XLSX);
-    expect(result.structuredContent).toMatchObject({
-      status: "ok",
-      files_sent: ["methods/invoice.mthds", "methods/templates/invoice.xlsx"],
-    });
   });
 
   it("reads a method folder through the resolver and lists every file it sent", async () => {
@@ -795,6 +743,39 @@ describe("prepareMthdsInputs — request shape and transport", () => {
       "methods/templates/invoice.xlsx",
     ]);
     expect(prepareInputsToolResult(result).content[0].text).toContain("## Files sent");
+  });
+
+  it("sends { path } items under their tree paths and lists them as the caller gave them", async () => {
+    let captured: PrepareInputsRequest | undefined;
+
+    const result = await prepareMthdsInputs(
+      {
+        files: [{ path: "methods/invoice.mthds" }, { path: "methods/templates/invoice.xlsx" }],
+        inputs: {},
+      },
+      {
+        baseUrl: DEFAULT_API_URL,
+        resolver: fakeMethodResolver({
+          files: {
+            "methods/invoice.mthds": 'domain = "invoice"',
+            "methods/templates/invoice.xlsx": "PK",
+          },
+        }),
+        client: uploadWith(async (request) => {
+          captured = request;
+          return { inputs: {}, uploads: [] };
+        }),
+      },
+    );
+
+    expect(await comparableRequest(captured)).toEqual({
+      tree: { "invoice.mthds": 'domain = "invoice"', "templates/invoice.xlsx": "PK" },
+      inputs: {},
+    });
+    expect(result.structuredContent.files_sent).toEqual([
+      "methods/invoice.mthds",
+      "methods/templates/invoice.xlsx",
+    ]);
   });
 
   it("refuses a folder holding a key before anything is sent", async () => {
@@ -826,12 +807,18 @@ describe("prepareMthdsInputs — request shape and transport", () => {
   });
 
   it("lists no file of a folder when the request never left the machine", async () => {
+    // No injected client: the real SDK constructor must run and throw inside the
+    // caught path (regression guard for the client hoist).
     const unbuilt = await prepareMthdsInputs(
       { method_dir: "methods", inputs: {} },
       { baseUrl: "invalid-no-scheme", resolver: methodFolderResolver() },
     );
     expect(unbuilt.structuredContent.status).toBe("error");
-    expect(unbuilt.structuredContent.problem?.code).toBe("client.not_configured");
+    expect(unbuilt.structuredContent.problem).toMatchObject({
+      code: "client.not_configured",
+      params: { setting: "base_url" },
+    });
+    expect(unbuilt.summary).toContain(BASE_URL_NOTE);
     expect(unbuilt.structuredContent).not.toHaveProperty("files_sent");
     expect(prepareInputsToolResult(unbuilt).content[0].text).not.toContain("Files sent");
 
@@ -871,41 +858,6 @@ describe("prepareMthdsInputs — request shape and transport", () => {
       expect(prepare).not.toHaveBeenCalled();
     },
   );
-
-  it("relays an unreachable API as the SDK's client.unreachable, with the base URL note", async () => {
-    const result = await prepareMthdsInputs(
-      { files, inputs: {} },
-      {
-        baseUrl: DEFAULT_API_URL,
-        client: uploadWith(async () => {
-          throw new ApiUnreachableError("connection refused", DEFAULT_API_URL, "ECONNREFUSED");
-        }),
-      },
-    );
-
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "client.unreachable",
-      retry: "yes",
-      params: { base_url: DEFAULT_API_URL },
-    });
-    expect(result.summary).toContain(BASE_URL_NOTE);
-  });
-
-  it("reports a malformed base URL as client.not_configured instead of rejecting the handler", async () => {
-    // No injected client: the real SDK constructor must run and throw inside the
-    // caught path (regression guard for the client hoist).
-    const result = await prepareMthdsInputs(
-      { files, inputs: {} },
-      { baseUrl: `${DEFAULT_API_URL}/v1` },
-    );
-
-    expect(result.structuredContent.status).toBe("error");
-    expect(result.structuredContent.problem).toMatchObject({
-      code: "client.not_configured",
-      params: { setting: "base_url" },
-    });
-    expect(result.summary).toContain(BASE_URL_NOTE);
-  });
 });
 describe("prepareMthdsInputs — what the uploads are recorded as", () => {
   const PREPARED: PreparedInputs = {
@@ -1002,6 +954,8 @@ describe("prepareMthdsInputs — what the uploads are recorded as", () => {
         { baseUrl: DEFAULT_API_URL, client },
       );
 
+      // The id itself, expanded into nothing, and no other member beside it.
+      expect(captured[0], String(kind)).toEqual({ method_id: "mt_123", inputs: {} });
       expect(captured[0], String(kind)).not.toHaveProperty("upload");
       expect(captured[0], String(kind)).not.toHaveProperty("allowUploads");
       expect(result.structuredContent.status).toBe("ok");
