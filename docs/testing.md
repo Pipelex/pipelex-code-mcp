@@ -72,6 +72,16 @@ One leg had no extension to probe and so stayed a hardcoded skip: `validate.e2e.
 
 A failure in either detector means the _shipped_ client disagrees with the _live_ API; the fix belongs in `../pipelex-sdk/js`, then a bump here through the `bump-sdks` skill — never a patch that papers over it in this repo. Anything a live run reveals that contradicts a unit-test fake gets folded back into the fake in the same change, so the two layers cannot disagree silently.
 
+## The dependency canary
+
+The committed `package-lock.json` hides a dependency release that breaks a fresh install: pull request CI runs on the locked versions, while the `npx` that starts this server gets the newest ones our ranges allow. `dependency-canary.yml` resolves those every day, runs the whole suite, then uses the packed package in an empty project. It also runs on a pull request that changes the workflow itself, and is not a required check.
+
+When it is red, a fresh install may be broken today:
+
+1. **Find the package.** The install step prints every version that moved. Compare it with the last green run, or upgrade one suspect at a time with `npm install <package>@<version>`. A test that also fails on the locked versions has nothing to do with a dependency.
+2. **Adapt the code** when the fix is small and works on both the locked and the newest version. **Otherwise cap the range** just below the release that breaks, and record what fails and what lifting the cap takes.
+3. **Release.** Published versions keep their ranges, so only a new release repairs a fresh install.
+
 ## The Makefile's own tests
 
 **Makefile logic that reads configuration is untested by construction, so the live targets' resolution has a hermetic test of its own, `tests/make-live-recipe.test.ts`**: it runs `make -f` from a temp directory holding its own `.env`, reads the preflight's target line under `make -n`, and checks that the ambient `PIPELEX_BASE_URL` / `PIPELEX_API_KEY` change nothing, the precedence of the `PIPELEX_E2E_*` pair, that `.env` is never read, that the key is never printed, the refusal of the old names on the command line, and the refusal of a run with no key or with an expectation missing before any request. It spawns `make` with a minimal environment so a parent `make test` cannot leak `MAKEFLAGS` or the variables under test into it.
